@@ -5,6 +5,7 @@ pub mod world;
 pub mod rbc;
 pub mod check;
 pub mod lang;
+pub mod picture;
 pub mod vm;
 
 /// Exemplele originale din Robocert 1.10 (`.rbc`, RTF), în ordinea din meniu.

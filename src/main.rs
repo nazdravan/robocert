@@ -1,13 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
-mod check;
 mod i18n;
-mod lang;
 #[cfg(windows)]
 mod software_gl;
-mod vm;
-mod world;
+
+use robocert::{EXAMPLES, check, lang, picture, rbc, vm, world};
 
 use std::path::PathBuf;
 
