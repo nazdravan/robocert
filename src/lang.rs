@@ -791,6 +791,11 @@ impl Checker<'_> {
                         .filter(|s| !self.pairs.if_else.contains_key(s));
                     match open {
                         Some(s) => {
+                            // Un ciclu deschis după DACĂ rămâne deschis peste ALTFEL.
+                            if stack.last() != Some(&Open::If(s)) && !crossed {
+                                crossed = true;
+                                self.warn(i, WarningKind::CycleClosedInsideCondition);
+                            }
                             self.pairs.if_else.insert(s, i);
                         }
                         None => self.err(i, ErrorKind::StrayElse),

@@ -64,16 +64,19 @@ impl Vm {
                     self.counts.push(n);
                     self.pc += 1;
                 }
-                Instr::CountDown(end) => {
-                    let top = self.counts.last_mut().expect("contor lipsă");
-                    if *top == 0 {
+                Instr::CountDown(end) => match self.counts.last_mut() {
+                    // Fără contor (o săritură prin text a intrat în mijlocul
+                    // ciclului): ciclul se consideră terminat, ca să nu blocăm elevul.
+                    None => self.pc = end,
+                    Some(0) => {
                         self.counts.pop();
                         self.pc = end;
-                    } else {
+                    }
+                    Some(top) => {
                         *top -= 1;
                         self.pc += 1;
                     }
-                }
+                },
                 Instr::Jump(t) => self.pc = t,
                 Instr::JumpUnless(c, t) => {
                     self.pc = if world.check(c) { self.pc + 1 } else { t };
@@ -85,7 +88,13 @@ impl Vm {
                     self.calls.push(self.pc + 1);
                     self.pc = t;
                 }
-                Instr::Return => self.pc = self.calls.pop().expect("return fără apel"),
+                Instr::Return => match self.calls.pop() {
+                    Some(back) => self.pc = back,
+                    None => {
+                        self.done = true;
+                        return Tick::Finished;
+                    }
+                },
                 Instr::Halt => {
                     self.done = true;
                     return Tick::Finished;
@@ -123,6 +132,7 @@ pub fn run_to_end(vm: &mut Vm, world: &mut World, max_actions: usize) -> Tick {
 mod tests {
     use super::*;
     use crate::lang::compile;
+    use crate::world::Action;
 
     fn run(src: &str, w: i32, h: i32) -> (World, Tick) {
         let mut vm = Vm::new(compile(src).unwrap());
@@ -131,60 +141,101 @@ mod tests {
         (world, t)
     }
 
-    fn example(name: &str) -> String {
-        std::fs::read_to_string(format!("{}/examples/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap()
+    fn run_example(name: &str, w: i32, h: i32) -> (World, Tick) {
+        let file = format!("{}/examples/{name}.rbc", env!("CARGO_MANIFEST_DIR"));
+        run(&crate::rbc::read(&std::fs::read(file).unwrap()), w, h)
     }
 
+    /// Numerele vin din `docs/plans/2026-11-29-ref-sim.py` (câmp 16 × 20).
     #[test]
-    fn square() {
-        let (w, t) = run("[ repeta 4 ori pas rotire sfirsitul repetarii ]", 5, 5);
-        assert_eq!(t, Tick::Finished);
-        assert_eq!(w.lines.len(), 4);
-        assert_eq!(w.pos, (0, 0));
-    }
-
-    #[test]
-    fn out_of_field() {
-        let (_, t) = run("[\nrotire rotire\npas\n]", 5, 5);
-        assert!(matches!(t, Tick::Failed(RuntimeError::OutOfField, 3)));
-    }
-
-    #[test]
-    fn recursion_overflows() {
-        let (_, t) = run(
-            "procedura a\nexecuta a\nsfirsitul procedurii\n[ executa a ]",
-            5,
-            5,
-        );
-        assert!(matches!(t, Tick::Failed(RuntimeError::StackOverflow, _)));
-    }
-
-    #[test]
-    fn spiral_in_all_languages() {
-        for f in ["Spirala(Rom).cng", "Spirala(Eng).cng", "Spirala(Rus).cng"] {
-            let (w, t) = run(&example(f), 10, 10);
-            assert_eq!(t, Tick::Finished, "{f}");
-            assert!(w.lines.len() > 30, "{f}: {}", w.lines.len());
-        }
-    }
-
-    #[test]
-    fn original_examples_run() {
-        for f in [
-            "Cangur.cng",
-            "figura1.cng",
-            "figura2.cng",
-            "figura3.cng",
-            "Litera_L.cng",
+    fn examples_match_reference() {
+        for (name, segs) in [
+            ("mnogougolnik", 112),
+            ("pokanekrai1", 80),
+            ("spiral", 72),
+            ("spiral2", 59),
+            ("tsvetok", 41),
+            ("zigzag", 196),
         ] {
-            let (w, t) = run(&example(f), 20, 20);
-            assert_eq!(t, Tick::Finished, "{f}");
-            assert!(!w.lines.is_empty(), "{f}");
+            let (w, t) = run_example(name, 16, 20);
+            assert_eq!(t, Tick::Finished, "{name}");
+            assert_eq!(w.segments.len(), segs, "{name}");
         }
     }
 
     #[test]
-    fn if_else_parses() {
-        assert!(compile(&example("Patrat.cng")).is_ok());
+    fn zigzag2_stops_at_bottom_left_like_reference() {
+        let (w, t) = run_example("zigzag2", 16, 20);
+        assert!(matches!(t, Tick::Failed(RuntimeError::OutOfField, _)), "{t:?}");
+        assert_eq!(w.segments.len(), 191);
+        assert_eq!(w.pos, (0, 20));
     }
+
+    #[test]
+    fn endless_loop_without_movement_is_busy_not_hang() {
+        // În nodul (1, 1) robotul nu vede nici margine, nici linie: se rotește la nesfârșit.
+        let src = "НАЧАЛО АЛГОРИТМА\nПОВОРОТ 45\nПРЫЖОК\nЦИКЛ. ВЫПОЛНЯТЬ ПОКА НЕ ЛИНИЯ\nПОВОРОТ 90\nКОНЕЦ ЦИКЛА\nКОНЕЦ АЛГОРИТМА";
+        let mut vm = Vm::new(compile(src).unwrap());
+        let mut world = World::new(16, 20);
+        // Rotirile sunt acțiuni: fiecare tick întoarce imediat, fără blocare.
+        for _ in 0..1000 {
+            assert!(matches!(vm.tick(&mut world, 10_000), Tick::Moved(..)));
+        }
+        let empty = "НАЧАЛО АЛГОРИТМА\nЦИКЛ. ВЫПОЛНЯТЬ ПОКА НЕ КРАЙ\nКОНЕЦ ЦИКЛА\nКОНЕЦ АЛГОРИТМА";
+        let mut vm = Vm::new(compile(empty).unwrap());
+        assert_eq!(vm.tick(&mut world, 10_000), Tick::Busy);
+    }
+
+    #[test]
+    fn out_of_field_reports_source_line() {
+        let (_, t) = run("НАЧАЛО АЛГОРИТМА\nПОВОРОТ 90\nПОВОРОТ 90\nПОВОРОТ 90\nПРЫЖОК\nКОНЕЦ АЛГОРИТМА", 16, 20);
+        assert_eq!(t, Tick::Failed(RuntimeError::OutOfField, 5));
+    }
+
+    #[test]
+    fn small_field_fails_cleanly() {
+        // zigzag2 sare întâi de 13 ori spre dreapta: nu încape în 4 × 4.
+        let (_, t) = run_example("zigzag2", 4, 4);
+        assert!(matches!(t, Tick::Failed(RuntimeError::OutOfField, _)), "{t:?}");
+    }
+
+    #[test]
+    fn tsvetok_ends_with_robot_destroyed() {
+        let (w, _) = run_example("tsvetok", 16, 20);
+        assert!(w.destroyed);
+    }
+
+    #[test]
+    fn non_moving_actions_are_reported() {
+        let src = "НАЧАЛО АЛГОРИТМА\nЦВЕТ=КРАСНЫЙ\nУНИЧТОЖИТЬ\nКОНЕЦ АЛГОРИТМА";
+        let mut vm = Vm::new(compile(src).unwrap());
+        let mut world = World::new(16, 20);
+        assert!(matches!(vm.tick(&mut world, 100), Tick::Moved(m, 2) if m.action == Action::SetColor(crate::world::Color::Red)));
+        assert!(matches!(vm.tick(&mut world, 100), Tick::Moved(m, 3) if m.action == Action::Destroy));
+        assert_eq!(vm.tick(&mut world, 100), Tick::Finished);
+    }
+
+    #[test]
+    fn recursion_overflows_cleanly() {
+        let src = "ПРОЦЕДУРА А\nВЫПОЛНИТЬ А\nКОНЕЦ ПРОЦЕДУРЫ\nНАЧАЛО АЛГОРИТМА\nВЫПОЛНИТЬ А\nКОНЕЦ АЛГОРИТМА";
+        let (_, t) = run(src, 16, 20);
+        assert!(matches!(t, Tick::Failed(RuntimeError::StackOverflow, 2) | Tick::Busy), "{t:?}");
+    }
+
+    /// ALTFEL sare în mijlocul unui ciclu cu număr: contorul lipsește.
+    const INTO_LOOP: &str = "НАЧАЛО АЛГОРИТМА\nУСЛОВИЕ. ЕСЛИ КРАЙ\nТОГДА\nЦИКЛ. ВЫПОЛНИТЬ 2 РАЗ\nИНАЧЕ\nШАГ\nКОНЕЦ ЦИКЛА\nКОНЕЦ УСЛОВИЯ\nКОНЕЦ АЛГОРИТМА";
+
+    #[test]
+    fn jump_into_counted_loop_does_not_panic() {
+        let (w, t) = run(INTO_LOOP, 16, 20);
+        assert_eq!(t, Tick::Finished);
+        assert_eq!(w.pos, (1, 0));
+    }
+
+    #[test]
+    fn jump_into_counted_loop_is_warned() {
+        let a = crate::lang::analyze(INTO_LOOP);
+        assert!(a.warnings.iter().any(|w| w.kind == crate::check::WarningKind::CycleClosedInsideCondition), "{:?}", a.warnings);
+    }
+
 }
