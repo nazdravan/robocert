@@ -1,36 +1,633 @@
-//! Limbajul Robocert: lexer, parser și compilator în instrucțiuni simple.
+//! Limbajul Robocertului: o comandă pe rând, cuvinte-cheie în română, rusă și
+//! engleză (cu sau fără diacritice), compilat în instrucțiuni pentru `vm.rs`.
 //!
-//! Cuvintele-cheie sunt acceptate în română (cu sau fără diacritice),
-//! engleză și rusă, indiferent de majuscule — exact ca în versiunea originală,
-//! astfel încât fișierele `.rbc` vechi rulează fără modificări.
+//! Ciclurile și condițiile se potrivesc **prin text**, ca în Robocert 1.10:
+//! `SFIRSIT CICLU` închide ultimul ciclu deschis chiar dacă între ei a rămas
+//! o condiție deschisă (vezi `examples/zigzag2.rbc`).
+
 
 use std::collections::HashMap;
 use std::ops::Range;
 
-/// Acțiunile elementare ale robocertui.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Action {
-    /// Un pas înainte, lăsând urmă.
-    Step,
-    /// Un pas înainte, fără urmă.
-    Jump,
-    /// Rotire cu 90° în sensul acelor ceasornicului.
-    Rotate,
+use crate::check::{Warning, WarningKind, suggest};
+pub use crate::world::{Action, Color, Cond, CondKind};
+
+// ------------------------------------------------------- Cuvintele-cheie ----
+
+/// Formele canonice ale comenzilor într-o limbă: cele pe care le scriu
+/// butoanele și sugestiile. Cele românești sunt exact ca în Robocert 1.10
+/// (fără diacritice), ca fișierele salvate să ruleze și în programul vechi.
+pub struct Keywords {
+    pub begin: &'static str,
+    pub end: &'static str,
+    pub step: &'static str,
+    pub jump: &'static str,
+    pub rotate45: &'static str,
+    pub rotate90: &'static str,
+    pub color: &'static str,
+    pub destroy: &'static str,
+    pub rebuild: &'static str,
+    pub procedure: &'static str,
+    pub end_procedure: &'static str,
+    pub execute: &'static str,
+    pub repeat: &'static str,
+    pub times: &'static str,
+    pub while_: &'static str,
+    pub end_cycle: &'static str,
+    pub if_: &'static str,
+    pub then: &'static str,
+    pub else_: &'static str,
+    pub end_if: &'static str,
+    pub border: &'static str,
+    pub not_border: &'static str,
+    pub line: &'static str,
+    pub not_line: &'static str,
+    /// Cele 16 culori, în ordinea din `Color::ALL`.
+    pub colors: [&'static str; 16],
+    /// Numele propus pentru o procedură nouă.
+    pub name: &'static str,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CondKind {
-    /// Robocert stă cu fața spre marginea câmpului.
-    Border,
-    /// Nodul din fața robocertui este deja pe o linie (sau e marginea).
-    Line,
+pub const RO: Keywords = Keywords {
+    begin: "INCEPUT DE ALGORITM",
+    end: "SFIRSIT DE ALGORITM",
+    step: "PAS",
+    jump: "SALT",
+    rotate45: "ROTIRE 45",
+    rotate90: "ROTIRE 90",
+    color: "CULOARE",
+    destroy: "ANULEAZA",
+    rebuild: "RESTITUIE",
+    procedure: "PROCEDURA",
+    end_procedure: "SFIRSIT PROCEDURA",
+    execute: "EXECUTA",
+    repeat: "CICLU. EXECUTA",
+    times: "ORI",
+    while_: "CICLU. EXECUTA PINA CIND",
+    end_cycle: "SFIRSIT CICLU",
+    if_: "CONDITIA. DACA",
+    then: "ATUNCI",
+    else_: "ALTFEL",
+    end_if: "SFIRSIT DACA",
+    border: "MARGINE",
+    not_border: "NU E MARGINE",
+    line: "LINIE",
+    not_line: "NU E LINIE",
+    // Ca în Robocert 1.10, cu tot cu „TUROCOAZ” și „LBASTRU-DESCHIS”:
+    // altfel programul vechi n-ar recunoaște culorile.
+    colors: [
+        "NEGRU",
+        "BRUN",
+        "VERDE INTUNECAT",
+        "BEJ",
+        "ALBASTRU INTUNECAT",
+        "VIOLET",
+        "TUROCOAZ",
+        "GRI",
+        "ARGINTIU",
+        "ROSU",
+        "VERDE",
+        "GALBEN",
+        "ALBASTRU",
+        "LILIACHIU",
+        "LBASTRU-DESCHIS",
+        "STRAVEZIU",
+    ],
+    name: "Figura",
+};
+
+pub const RU: Keywords = Keywords {
+    begin: "НАЧАЛО АЛГОРИТМА",
+    end: "КОНЕЦ АЛГОРИТМА",
+    step: "ШАГ",
+    jump: "ПРЫЖОК",
+    rotate45: "ПОВОРОТ 45",
+    rotate90: "ПОВОРОТ 90",
+    color: "ЦВЕТ",
+    destroy: "УНИЧТОЖИТЬ",
+    rebuild: "ВОССТАНОВИТЬ",
+    procedure: "ПРОЦЕДУРА",
+    end_procedure: "КОНЕЦ ПРОЦЕДУРЫ",
+    execute: "ВЫПОЛНИТЬ",
+    repeat: "ЦИКЛ. ВЫПОЛНИТЬ",
+    times: "РАЗ",
+    while_: "ЦИКЛ. ВЫПОЛНЯТЬ ПОКА",
+    end_cycle: "КОНЕЦ ЦИКЛА",
+    if_: "УСЛОВИЕ. ЕСЛИ",
+    then: "ТОГДА",
+    else_: "ИНАЧЕ",
+    end_if: "КОНЕЦ УСЛОВИЯ",
+    border: "КРАЙ",
+    not_border: "НЕ КРАЙ",
+    line: "ЛИНИЯ",
+    not_line: "НЕ ЛИНИЯ",
+    colors: [
+        "ЧЕРНЫЙ",
+        "КОРИЧНЕВЫЙ",
+        "ТЕМНО-ЗЕЛЕНЫЙ",
+        "БЕЖЕВЫЙ",
+        "ТЕМНО-СИНИЙ",
+        "ФИОЛЕТОВЫЙ",
+        "БИРЮЗОВЫЙ",
+        "СЕРЫЙ",
+        "СЕРЕБРЯНЫЙ",
+        "КРАСНЫЙ",
+        "ЗЕЛЕНЫЙ",
+        "ЖЕЛТЫЙ",
+        "СИНИЙ",
+        "СИРЕНЕВЫЙ",
+        "ГОЛУБОЙ",
+        "ПРОЗРАЧНЫЙ",
+    ],
+    name: "Фигура",
+};
+
+pub const EN: Keywords = Keywords {
+    begin: "ALGORITHM BEGIN",
+    end: "ALGORITHM END",
+    step: "STEP",
+    jump: "JUMP",
+    rotate45: "ROTATE 45",
+    rotate90: "ROTATE 90",
+    color: "COLOR",
+    destroy: "DESTROY",
+    rebuild: "REBUILD",
+    procedure: "PROCEDURE",
+    end_procedure: "END OF PROCEDURE",
+    execute: "EXECUTE",
+    repeat: "CYCLE. EXECUTE",
+    times: "TIMES",
+    while_: "CYCLE. EXECUTE WHILE",
+    end_cycle: "END OF CYCLE",
+    if_: "CONDITION. IF",
+    then: "THEN",
+    else_: "ELSE",
+    end_if: "END OF CONDITION",
+    border: "BORDER",
+    not_border: "NOT BORDER",
+    line: "LINE",
+    not_line: "NOT LINE",
+    colors: [
+        "BLACK",
+        "MAROON",
+        "GREEN",
+        "OLIVE",
+        "NAVY",
+        "PURPLE",
+        "TEAL",
+        "GRAY",
+        "SILVER",
+        "RED",
+        "LIME",
+        "YELLOW",
+        "BLUE",
+        "FUCHSIA",
+        "AQUA",
+        "TRANSPARENT",
+    ],
+    name: "Figure",
+};
+
+/// Denumiri în plus pentru culori (forme corecte ale greșelilor din original, sinonime).
+const COLOR_ALIASES: &[(&str, Color)] = &[
+    ("TURCOAZ", Color::Teal),
+    ("ALBASTRU-DESCHIS", Color::Aqua),
+    ("TRANSPARENT", Color::Transparent),
+    ("LILIAC", Color::Fuchsia),
+    ("MARO", Color::Maroon),
+    ("GREY", Color::Gray),
+    ("ТЁМНО-ЗЕЛЕНЫЙ", Color::Green),
+    ("ТЁМНО-СИНИЙ", Color::Navy),
+];
+
+/// Aduce un cuvânt la forma canonică: majuscule, fără diacritice.
+pub fn normalize(word: &str) -> String {
+    word.chars()
+        .flat_map(char::to_uppercase)
+        .map(|c| match c {
+            'Ă' | 'Â' => 'A',
+            'Î' => 'I',
+            'Ș' | 'Ş' => 'S',
+            'Ț' | 'Ţ' => 'T',
+            'Ё' => 'Е',
+            c => c,
+        })
+        .collect()
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Cond {
-    pub negated: bool,
-    pub kind: CondKind,
+/// Cheia unei culori: normalizată, fără spații și cratime.
+fn color_key(s: &str) -> String {
+    normalize(s).chars().filter(|c| !c.is_whitespace() && *c != '-').collect()
 }
+
+fn color_by_name(name: &str) -> Option<Color> {
+    let k = color_key(name);
+    for kw in [&RO, &RU, &EN] {
+        if let Some(i) = kw.colors.iter().position(|c| color_key(c) == k) {
+            return Some(Color::ALL[i]);
+        }
+    }
+    COLOR_ALIASES
+        .iter()
+        .find(|(n, _)| color_key(n) == k)
+        .map(|&(_, c)| c)
+}
+
+fn color_names() -> Vec<String> {
+    [&RO, &RU, &EN]
+        .iter()
+        .flat_map(|kw| kw.colors.iter().map(|c| color_key(c)))
+        .collect()
+}
+
+/// Cuvintele cu care poate începe o comandă (pentru sugestii).
+pub const COMMAND_WORDS: &[&str] = &[
+    "INCEPUT", "SFIRSIT", "PAS", "SALT", "ROTIRE", "CULOARE", "ANULEAZA", "RESTITUIE",
+    "PROCEDURA", "EXECUTA", "CICLU", "CONDITIA", "ATUNCI", "ALTFEL", "НАЧАЛО", "КОНЕЦ",
+    "ШАГ", "ПРЫЖОК", "ПОВОРОТ", "ЦВЕТ", "УНИЧТОЖИТЬ", "ВОССТАНОВИТЬ", "ПРОЦЕДУРА",
+    "ВЫПОЛНИТЬ", "ЦИКЛ", "УСЛОВИЕ", "ТОГДА", "ИНАЧЕ", "ALGORITHM", "STEP", "JUMP", "ROTATE",
+    "COLOR", "DESTROY", "REBUILD", "PROCEDURE", "EXECUTE", "CYCLE", "CONDITION", "THEN",
+    "ELSE", "END",
+];
+
+pub const CONDITION_WORDS: &[&str] = &["MARGINE", "LINIE", "КРАЙ", "ЛИНИЯ", "BORDER", "LINE"];
+
+// ------------------------------------------------------------ Rândurile ----
+
+/// Ce conține un rând, după recunoaștere.
+#[derive(Clone, Debug, PartialEq)]
+enum Kind {
+    Blank,
+    Comment,
+    Begin,
+    End,
+    Act(Action),
+    /// Numele așa cum e scris și cheia lui (normalizată).
+    Proc(String, String),
+    EndProc,
+    Call(String, String),
+    Repeat(u32),
+    While(Cond),
+    EndCycle,
+    If(Cond),
+    Then,
+    Else,
+    EndIf,
+    /// Eroare pe rând: tipul, porțiunea (relativă la începutul rândului) și sugestia.
+    Bad(ErrorKind, Range<usize>, Option<String>),
+}
+
+/// Rândul gata de analiză: textul normalizat, cu spații simple și puncte lipite.
+fn canonical(text: &str) -> String {
+    let spaced = normalize(text).replace('.', " . ");
+    let mut words: Vec<&str> = Vec::new();
+    for w in spaced.split_whitespace() {
+        let w = match w {
+            "SFARSIT" | "SFIRSITUL" | "SFARSITUL" => "SFIRSIT",
+            "PANA" => "PINA",
+            "CAND" => "CIND",
+            "ВЫПОЛНИ" => "ВЫПОЛНИТЬ",
+            "РАЗА" => "РАЗ",
+            "CONDITIE" => "CONDITIA",
+            w => w,
+        };
+        words.push(w);
+    }
+    words.join(" ").replace(" .", ".")
+}
+
+/// Textul de după `phrase` (dacă rândul începe cu ea, ca întreg de cuvinte).
+fn after<'a>(c: &'a str, phrase: &str) -> Option<&'a str> {
+    let rest = c.strip_prefix(phrase)?;
+    if rest.is_empty() {
+        Some("")
+    } else {
+        rest.strip_prefix(' ')
+    }
+}
+
+fn after_any<'a>(c: &'a str, phrases: &[&str]) -> Option<&'a str> {
+    phrases.iter().find_map(|p| after(c, p))
+}
+
+const BEGIN: &[&str] = &["INCEPUT DE ALGORITM", "INCEPUTUL ALGORITMULUI", "НАЧАЛО АЛГОРИТМА", "ALGORITHM BEGIN", "BEGIN OF ALGORITHM"];
+const END: &[&str] = &["SFIRSIT DE ALGORITM", "SFIRSIT ALGORITM", "SFIRSIT ALGORITMULUI", "КОНЕЦ АЛГОРИТМА", "ALGORITHM END", "END OF ALGORITHM"];
+const END_PROC: &[&str] = &["SFIRSIT PROCEDURA", "SFIRSIT DE PROCEDURA", "SFIRSIT PROCEDURII", "КОНЕЦ ПРОЦЕДУРЫ", "END OF PROCEDURE", "END PROCEDURE"];
+const END_CYCLE: &[&str] = &["SFIRSIT CICLU", "SFIRSIT DE CICLU", "SFIRSIT CICLULUI", "КОНЕЦ ЦИКЛА", "END OF CYCLE", "END CYCLE"];
+const END_IF: &[&str] = &["SFIRSIT DACA", "SFIRSIT CONDITIA", "SFIRSIT DE CONDITIA", "КОНЕЦ УСЛОВИЯ", "END OF CONDITION", "END IF"];
+const THEN: &[&str] = &["ATUNCI", "ТОГДА", "THEN"];
+const ELSE: &[&str] = &["ALTFEL", "ИНАЧЕ", "ELSE"];
+const WHILE: &[&str] = &[
+    "CICLU. EXECUTA PINA CIND", "CICLU. EXECUTA CIT", "CICLU. CIT", "ЦИКЛ. ВЫПОЛНЯТЬ ПОКА",
+    "ЦИКЛ. ВЫПОЛНИТЬ ПОКА", "ЦИКЛ. ПОКА", "CYCLE. EXECUTE WHILE", "CYCLE. EXECUTE UNTIL", "CYCLE. WHILE",
+];
+const REPEAT: &[&str] = &["CICLU. EXECUTA", "ЦИКЛ. ВЫПОЛНИТЬ", "CYCLE. EXECUTE"];
+const TIMES: &[&str] = &["ORI", "РАЗ", "TIMES"];
+const IF: &[&str] = &["CONDITIA. DACA", "УСЛОВИЕ. ЕСЛИ", "CONDITION. IF", "DACA", "ЕСЛИ", "IF"];
+const PROC: &[&str] = &["PROCEDURA", "ПРОЦЕДУРА", "PROCEDURE"];
+const CALL: &[&str] = &["EXECUTA", "ВЫПОЛНИТЬ", "EXECUTE"];
+const STEP: &[&str] = &["PAS", "ШАГ", "STEP"];
+const JUMP: &[&str] = &["SALT", "ПРЫЖОК", "JUMP"];
+const ROTATE: &[&str] = &["ROTIRE", "ПОВОРОТ", "ROTATE"];
+const COLOR: &[&str] = &["CULOARE", "ЦВЕТ", "COLOR", "COLOUR"];
+const DESTROY: &[&str] = &["ANULEAZA", "DISTRUGE", "УНИЧТОЖИТЬ", "DESTROY"];
+const REBUILD: &[&str] = &["RESTITUIE", "RESTABILESTE", "ВОССТАНОВИТЬ", "REBUILD", "RESTORE"];
+
+/// Porțiunea primului cuvânt din rând (relativă).
+fn first_word(text: &str) -> Range<usize> {
+    let end = text
+        .char_indices()
+        .find(|&(_, c)| c.is_whitespace() || c == '.' || c == '=')
+        .map_or(text.len(), |(i, _)| i);
+    0..end
+}
+
+/// Porțiunea ultimului cuvânt din rând (relativă).
+fn last_word(text: &str) -> Range<usize> {
+    let t = text.trim_end();
+    let start = t
+        .char_indices()
+        .rev()
+        .find(|&(_, c)| c.is_whitespace() || c == '.')
+        .map_or(0, |(i, c)| i + c.len_utf8());
+    start..t.len()
+}
+
+/// O condiție: `[NU [E]] MARGINE`, `НЕ КРАЙ`, `NOT LINE`…; restul poate fi ATUNCI.
+fn parse_cond(rest: &str) -> Result<(Cond, &str), Option<String>> {
+    let (negated, rest) = match after_any(rest, &["NU E", "NU", "НЕ", "NOT"]) {
+        Some(r) => (true, r),
+        None => (false, after(rest, "E").unwrap_or(rest)),
+    };
+    let mut words = rest.splitn(2, ' ');
+    let word = words.next().unwrap_or("");
+    let tail = words.next().unwrap_or("");
+    let kind = match word {
+        "MARGINE" | "MARGINEA" | "КРАЙ" | "BORDER" | "EDGE" => CondKind::Border,
+        "LINIE" | "LINIA" | "ЛИНИЯ" | "LINE" => CondKind::Line,
+        "" => return Err(None),
+        w => return Err(Some(w.to_string())),
+    };
+    Ok((Cond { negated, kind }, tail))
+}
+
+fn parse_line(text: &str) -> Kind {
+    let t = text.trim();
+    if t.is_empty() {
+        return Kind::Blank;
+    }
+    if t.starts_with('*') || t.starts_with("//") {
+        return Kind::Comment;
+    }
+    let c = canonical(t);
+    let whole = 0..t.len();
+    let bad = |k: ErrorKind, r: Range<usize>| Kind::Bad(k, r, None);
+
+    // Culoarea, înainte de împărțirea pe cuvinte („CULOARE-”, „ТЕМНО-ЗЕЛЕНЫЙ”).
+    let flat = normalize(t);
+    for w in COLOR {
+        if let Some(rest) = flat.strip_prefix(w) {
+            let rest = rest.trim();
+            if rest == "+" {
+                return Kind::Act(Action::ColorUp);
+            }
+            if rest == "-" {
+                return Kind::Act(Action::ColorDown);
+            }
+            if let Some(name) = rest.strip_prefix('=') {
+                let name = name.trim();
+                return match color_by_name(name) {
+                    Some(col) => Kind::Act(Action::SetColor(col)),
+                    None => {
+                        let shown = t[t.find('=').map_or(0, |i| i + 1)..].trim();
+                        let start = t.rfind(shown).unwrap_or(0);
+                        let keys = color_names();
+                        let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
+                        let hint = suggest(&color_key(name), shown, &keys);
+                        Kind::Bad(
+                            ErrorKind::UnknownColor(shown.to_string()),
+                            start..start + shown.len(),
+                            hint,
+                        )
+                    }
+                };
+            }
+            if rest.is_empty() || !rest.starts_with(|ch: char| ch.is_alphanumeric()) {
+                return bad(ErrorKind::UnknownColor(String::new()), whole);
+            }
+        }
+    }
+
+    if BEGIN.contains(&c.as_str()) {
+        return Kind::Begin;
+    }
+    if END.contains(&c.as_str()) {
+        return Kind::End;
+    }
+    if END_PROC.contains(&c.as_str()) {
+        return Kind::EndProc;
+    }
+    if END_CYCLE.contains(&c.as_str()) {
+        return Kind::EndCycle;
+    }
+    if END_IF.contains(&c.as_str()) {
+        return Kind::EndIf;
+    }
+    if THEN.contains(&c.as_str()) {
+        return Kind::Then;
+    }
+    if ELSE.contains(&c.as_str()) {
+        return Kind::Else;
+    }
+    if let Some(rest) = after_any(&c, WHILE) {
+        return match parse_cond(rest) {
+            Ok((cond, "")) => Kind::While(cond),
+            Ok(_) => bad(ErrorKind::UnknownCommand(t.to_string()), whole),
+            Err(None) => bad(ErrorKind::ExpectedCondition, whole),
+            Err(Some(w)) => unknown_cond(t, &w),
+        };
+    }
+    if let Some(rest) = after_any(&c, REPEAT) {
+        let mut words = rest.split(' ').filter(|w| !w.is_empty());
+        let n = words.next().and_then(|w| w.parse::<u32>().ok());
+        let tail: Vec<&str> = words.collect();
+        let tail_ok = tail.is_empty() || (tail.len() == 1 && TIMES.contains(&tail[0]));
+        return match n {
+            Some(n) if n > 0 && tail_ok => Kind::Repeat(n),
+            _ => bad(ErrorKind::BadCount, whole),
+        };
+    }
+    if let Some(rest) = after_any(&c, IF) {
+        return match parse_cond(rest) {
+            Ok((cond, tail)) if tail.is_empty() || THEN.contains(&tail) => Kind::If(cond),
+            Ok(_) => bad(ErrorKind::UnknownCommand(t.to_string()), whole),
+            Err(None) => bad(ErrorKind::ExpectedCondition, whole),
+            Err(Some(w)) => unknown_cond(t, &w),
+        };
+    }
+    if let Some(rest) = after_any(&c, PROC) {
+        let name = t[first_word(t).end..].trim();
+        if rest.is_empty() || name.is_empty() {
+            return bad(ErrorKind::BadProcedureName, whole);
+        }
+        if name.starts_with(|ch: char| ch.is_ascii_digit()) {
+            let start = t.len() - name.len();
+            return bad(ErrorKind::BadProcedureName, start..t.len());
+        }
+        return Kind::Proc(name.to_string(), proc_key(name));
+    }
+    if let Some(rest) = after_any(&c, CALL) {
+        let name = t[first_word(t).end..].trim();
+        if rest.is_empty() || name.is_empty() {
+            return bad(ErrorKind::BadProcedureName, whole);
+        }
+        return Kind::Call(name.to_string(), proc_key(name));
+    }
+    let simple = |list: &[&str]| list.contains(&c.as_str());
+    if simple(STEP) {
+        return Kind::Act(Action::Step);
+    }
+    if simple(JUMP) {
+        return Kind::Act(Action::Jump);
+    }
+    if simple(DESTROY) {
+        return Kind::Act(Action::Destroy);
+    }
+    if simple(REBUILD) {
+        return Kind::Act(Action::Rebuild);
+    }
+    if let Some(rest) = after_any(&c, ROTATE) {
+        return match rest {
+            "45" => Kind::Act(Action::Rotate45),
+            "90" => Kind::Act(Action::Rotate90),
+            _ => bad(ErrorKind::BadAngle, whole),
+        };
+    }
+    let fw = first_word(t);
+    let word = &t[fw.clone()];
+    let hint = suggest(&normalize(word), word, COMMAND_WORDS);
+    Kind::Bad(ErrorKind::UnknownCommand(word.to_string()), fw, hint)
+}
+
+fn unknown_cond(t: &str, w: &str) -> Kind {
+    let r = t
+        .char_indices()
+        .map(|(i, _)| i)
+        .find(|&i| normalize(&t[i..]).starts_with(w))
+        .map_or_else(|| last_word(t), |i| {
+            let len = t[i..]
+                .char_indices()
+                .find(|&(_, ch)| ch.is_whitespace())
+                .map_or(t.len() - i, |(j, _)| j);
+            i..i + len
+        });
+    let shown = &t[r.clone()];
+    let hint = suggest(w, shown, CONDITION_WORDS);
+    Kind::Bad(ErrorKind::UnknownCondition(shown.to_string()), r, hint)
+}
+
+fn proc_key(name: &str) -> String {
+    normalize(name).split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Categoria unui rând (culoarea lui în editor și în fișierul `.rbc`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LineClass {
+    Comment,
+    Begin,
+    Simple,
+    Cycle,
+    Condition,
+    Procedure,
+    Color,
+    Special,
+    Unknown,
+}
+
+impl LineClass {
+    /// Indicele culorii în tabelul RTF scris de `rbc::write_with`.
+    pub fn rtf_color(self) -> u8 {
+        match self {
+            LineClass::Comment => 1,
+            LineClass::Begin => 2,
+            LineClass::Simple => 3,
+            LineClass::Cycle => 4,
+            LineClass::Condition => 5,
+            LineClass::Procedure => 6,
+            LineClass::Color => 7,
+            LineClass::Special => 8,
+            LineClass::Unknown => 9,
+        }
+    }
+}
+
+fn class_of(k: &Kind) -> LineClass {
+    match k {
+        Kind::Comment => LineClass::Comment,
+        Kind::Begin | Kind::End => LineClass::Begin,
+        Kind::Act(Action::SetColor(_) | Action::ColorUp | Action::ColorDown) => LineClass::Color,
+        Kind::Act(Action::Destroy | Action::Rebuild) => LineClass::Special,
+        Kind::Act(_) => LineClass::Simple,
+        Kind::Proc(..) | Kind::EndProc | Kind::Call(..) => LineClass::Procedure,
+        Kind::Repeat(_) | Kind::While(_) | Kind::EndCycle => LineClass::Cycle,
+        Kind::If(_) | Kind::Then | Kind::Else | Kind::EndIf => LineClass::Condition,
+        Kind::Blank | Kind::Bad(..) => LineClass::Unknown,
+    }
+}
+
+pub fn line_class(line: &str) -> LineClass {
+    class_of(&parse_line(line))
+}
+
+/// Programul ca `.rbc`, cu rândurile colorate ca în Robocert 1.10.
+pub fn to_rbc(src: &str) -> Vec<u8> {
+    crate::rbc::write_with(src, |l| line_class(l).rtf_color())
+}
+
+// --------------------------------------------------------------- Erori ----
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ErrorKind {
+    UnknownCommand(String),
+    UnknownCondition(String),
+    ExpectedCondition,
+    UnknownColor(String),
+    /// Numărul de repetări lipsește, e 0 sau nu e un număr întreg.
+    BadCount,
+    /// Rotirea e doar cu 45 sau 90 de grade.
+    BadAngle,
+    BadProcedureName,
+    MissingBegin,
+    MissingEnd,
+    /// ÎNCEPUT (SFÎRȘIT) DE ALGORITM apare de mai multe ori.
+    DuplicateBegin,
+    TextAfterEnd,
+    CommandBeforeBegin,
+    ProcedureWithoutEnd,
+    StrayEndProcedure,
+    EndProcedureInMain,
+    ProcedureInMain,
+    DuplicateProcedure(String),
+    UnknownProcedure(String),
+    StrayEndCycle,
+    StrayEndCondition,
+    StrayElse,
+    UnclosedCycle,
+    UnclosedCondition,
+}
+
+/// O eroare găsită înainte de rulare.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CompileError {
+    pub line: usize,
+    /// Poziția în text (octeți); poate fi goală la sfârșitul textului.
+    pub span: Range<usize>,
+    pub kind: ErrorKind,
+    /// Cuvântul care probabil trebuia scris în loc (corectare rapidă).
+    pub hint: Option<String>,
+}
+
+// ---------------------------------------------------------- Compilarea ----
 
 /// Instrucțiuni pentru mașina virtuală (vezi `vm.rs`).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -51,952 +648,478 @@ pub enum Instr {
 #[derive(Clone, Debug)]
 pub struct Program {
     pub code: Vec<Instr>,
-    /// Linia din sursă (de la 1) pentru fiecare instrucțiune.
+    /// Rândul din sursă (de la 1) pentru fiecare instrucțiune.
     pub lines: Vec<usize>,
     pub entry: usize,
 }
 
-/// Tipul unui bloc care se închide cu SFÎRȘITUL.
+/// Blocul deschis (pentru completarea automată).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BlockKind {
+    Main,
     Procedure,
-    Repeat,
     Cycle,
+    Condition,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ErrorKind {
-    /// Un semn sau cuvânt-cheie pus unde nu-i este locul.
-    UnexpectedToken(String),
-    /// Un cuvânt care nu este comandă.
-    UnknownWord(String),
-    UnknownCondition(String),
-    /// După DACĂ / ALTFEL sau la sfârșit lipsește comanda.
-    ExpectedCommand,
-    ExpectedNumber,
-    ExpectedName,
-    ExpectedCondition,
-    /// Blocul deschis pe acest rând nu este închis.
-    MissingEnd(BlockKind),
-    WrongEnd {
-        expected: BlockKind,
-    },
-    /// SFÎRȘITUL fără bloc deschis.
-    StrayEnd,
-    /// ALTFEL fără DACĂ.
-    StrayElse,
-    /// `]` fără `[`.
-    StrayClose,
-    UnknownProcedure(String),
-    DuplicateProcedure(String),
-    ProcedureInMain,
-    CommandOutsideMain,
-    MissingMainEnd,
-    UnclosedComment,
-    TextAfterProgram,
-    NumberTooLarge,
+pub struct Analysis {
+    pub errors: Vec<CompileError>,
+    pub warnings: Vec<Warning>,
+    pub program: Option<Program>,
 }
 
-/// O eroare găsită înainte de rulare.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CompileError {
-    pub line: usize,
-    /// Poziția în text (octeți); poate fi goală la sfârșitul textului.
-    pub span: Range<usize>,
-    pub kind: ErrorKind,
-    /// Cuvântul care probabil trebuia scris în loc (corectare rapidă).
-    pub hint: Option<String>,
-}
-
-impl CompileError {
-    fn new(line: usize, span: Range<usize>, kind: ErrorKind) -> CompileError {
-        CompileError {
-            line,
-            span,
-            kind,
-            hint: None,
-        }
-    }
-}
-
-// ---------------------------------------------------------------- Lexer ----
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum Tok {
-    Word(String),
-    Number(u64),
-    Open,
-    Close,
-}
-
-#[derive(Clone, Debug)]
-struct Token {
-    tok: Tok,
-    /// Textul original, pentru mesaje de eroare.
-    text: String,
-    line: usize,
+struct Line {
+    kind: Kind,
+    /// Rândul (de la 1).
+    no: usize,
+    /// Textul rândului fără spațiile de la capete, în octeți din sursă.
     span: Range<usize>,
 }
 
-/// Aduce un cuvânt la forma canonică: majuscule, fără diacritice.
-pub fn normalize(word: &str) -> String {
-    word.chars()
-        .flat_map(char::to_uppercase)
-        .map(|c| match c {
-            'Ă' | 'Â' => 'A',
-            'Î' => 'I',
-            'Ș' | 'Ş' => 'S',
-            'Ț' | 'Ţ' => 'T',
-            'Ё' => 'Е',
-            c => c,
-        })
-        .collect()
-}
-
-fn is_word_char(c: char) -> bool {
-    c.is_alphanumeric() || c == '_'
-}
-
-fn lex(src: &str, errors: &mut Vec<CompileError>) -> Vec<Token> {
+fn lines(src: &str) -> Vec<Line> {
     let mut out = Vec::new();
-    let mut it = src.char_indices().peekable();
-    let mut line = 1;
-    while let Some(&(i, c)) = it.peek() {
-        match c {
-            '\n' => {
-                line += 1;
-                it.next();
-            }
-            c if c.is_whitespace() => {
-                it.next();
-            }
-            '/' => {
-                it.next();
-                if it.peek().is_some_and(|&(_, c)| c == '/') {
-                    while it.peek().is_some_and(|&(_, c)| c != '\n') {
-                        it.next();
-                    }
-                } else {
-                    errors.push(CompileError::new(
-                        line,
-                        i..i + 1,
-                        ErrorKind::UnexpectedToken("/".into()),
-                    ));
-                }
-            }
-            // Comentariu pe mai multe rânduri: * ... *
-            '*' => {
-                let start = line;
-                it.next();
-                let mut closed = false;
-                for (_, c) in it.by_ref() {
-                    match c {
-                        '*' => {
-                            closed = true;
-                            break;
-                        }
-                        '\n' => line += 1,
-                        _ => {}
-                    }
-                }
-                if !closed {
-                    errors.push(CompileError::new(
-                        start,
-                        i..i + 1,
-                        ErrorKind::UnclosedComment,
-                    ));
-                }
-            }
-            '[' | ']' => {
-                it.next();
-                let tok = if c == '[' { Tok::Open } else { Tok::Close };
-                out.push(Token {
-                    tok,
-                    text: c.to_string(),
-                    line,
-                    span: i..i + 1,
-                });
-            }
-            c if is_word_char(c) => {
-                let mut end = i;
-                while let Some(&(j, c)) = it.peek() {
-                    if !is_word_char(c) {
-                        break;
-                    }
-                    end = j + c.len_utf8();
-                    it.next();
-                }
-                let text = &src[i..end];
-                let tok = if text.chars().all(|c| c.is_ascii_digit()) {
-                    // Numerele prea mari sunt semnalate de REPETĂ.
-                    Tok::Number(text.parse().unwrap_or(u64::MAX))
-                } else {
-                    Tok::Word(normalize(text))
-                };
-                out.push(Token {
-                    tok,
-                    text: text.into(),
-                    line,
-                    span: i..end,
-                });
-            }
-            other => {
-                it.next();
-                let span = i..i + other.len_utf8();
-                errors.push(CompileError::new(
-                    line,
-                    span,
-                    ErrorKind::UnexpectedToken(other.to_string()),
-                ));
-            }
-        }
+    let mut start = 0;
+    for (i, raw) in src.split('\n').enumerate() {
+        let lead = raw.len() - raw.trim_start().len();
+        let text = raw.trim();
+        let s = start + lead;
+        out.push(Line {
+            kind: parse_line(text),
+            no: i + 1,
+            span: s..s + text.len(),
+        });
+        start += raw.len() + 1;
     }
     out
 }
 
-// ------------------------------------------------------------- Keywords ----
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Kw {
-    Step,
-    Jump,
-    Rotate,
-    Repeat,
-    Times,
-    End,
-    Procedure,
-    Execute,
-    While,
-    If,
-    Then,
-    Else,
-    Not,
-    Border,
-    Line,
+/// Perechile găsite prin numărare textuală, pentru un corp (procedură sau program).
+#[derive(Default)]
+struct Pairs {
+    /// Sfârșitul ciclului pentru fiecare început de ciclu (indici de rând).
+    cycle_end: HashMap<usize, usize>,
+    cycle_start: HashMap<usize, usize>,
+    /// ALTFEL (opțional) și SFÎRȘIT DACĂ pentru fiecare DACĂ.
+    if_else: HashMap<usize, usize>,
+    if_end: HashMap<usize, usize>,
+    else_end: HashMap<usize, usize>,
 }
 
-fn keyword(w: &str) -> Option<Kw> {
-    Some(match w {
-        "PAS" | "STEP" | "ШАГ" => Kw::Step,
-        "SALT" | "JUMP" | "ПРЫЖОК" => Kw::Jump,
-        "ROTIRE" | "ROTATE" | "ПОВОРОТ" => Kw::Rotate,
-        "REPETA" | "REPEAT" | "ПОВТОРИ" => Kw::Repeat,
-        "ORI" | "TIMES" | "РАЗ" | "РАЗА" => Kw::Times,
-        "SFIRSITUL" | "SFARSITUL" | "END" | "КОНЕЦ" => Kw::End,
-        "PROCEDURA" | "PROCEDURE" | "ПРОЦЕДУРА" => Kw::Procedure,
-        "EXECUTA" | "EXECUTE" | "ВЫПОЛНИТЬ" | "ВЫПОЛНИ" => Kw::Execute,
-        "CIT" | "CAT" | "WHILE" | "ПОКА" => Kw::While,
-        "DACA" | "IF" | "ЕСЛИ" => Kw::If,
-        "ATUNCI" | "THEN" | "ТОГДА" => Kw::Then,
-        "ALTFEL" | "ELSE" | "ИНАЧЕ" => Kw::Else,
-        "NU" | "NOT" | "НЕ" => Kw::Not,
-        "E_MARGINE" | "IS_BORDER" | "КРАЙ" | "E_MARGINEA" => Kw::Border,
-        "E_LINIE" | "IS_LINE" | "ЛИНИЯ" => Kw::Line,
-        _ => return None,
-    })
+#[derive(Clone, Copy, PartialEq)]
+enum Open {
+    Cycle(usize),
+    If(usize),
 }
 
-/// Cuvintele cu care poate începe o comandă (pentru sugestii).
-pub(crate) const COMMAND_WORDS: &[&str] = &[
-    "PAS",
-    "SALT",
-    "ROTIRE",
-    "REPETA",
-    "CIT",
-    "DACA",
-    "ALTFEL",
-    "EXECUTA",
-    "PROCEDURA",
-    "SFIRSITUL",
-    "STEP",
-    "JUMP",
-    "ROTATE",
-    "REPEAT",
-    "WHILE",
-    "IF",
-    "ELSE",
-    "EXECUTE",
-    "PROCEDURE",
-    "END",
-    "ШАГ",
-    "ПРЫЖОК",
-    "ПОВОРОТ",
-    "ПОВТОРИ",
-    "ПОКА",
-    "ЕСЛИ",
-    "ИНАЧЕ",
-    "ВЫПОЛНИТЬ",
-    "ПРОЦЕДУРА",
-    "КОНЕЦ",
-];
-
-pub(crate) const CONDITION_WORDS: &[&str] = &[
-    "E_MARGINE",
-    "E_LINIE",
-    "IS_BORDER",
-    "IS_LINE",
-    "КРАЙ",
-    "ЛИНИЯ",
-];
-
-/// Cuvântul care urmează după SFÎRȘITUL / END / КОНЕЦ.
-fn end_kind(w: &str) -> Option<BlockKind> {
-    Some(match w {
-        "PROCEDURII" | "PROCEDURE" | "ПРОЦЕДУРЫ" => BlockKind::Procedure,
-        "REPETARII" | "REPEAT" | "ПОВТОРА" | "ПОВОРА" | "ПОВТОРЕНИЯ" => {
-            BlockKind::Repeat
-        }
-        "CICLULUI" | "CYCLE" | "WHILE" | "ЦИКЛА" => BlockKind::Cycle,
-        _ => return None,
-    })
+struct Checker<'a> {
+    src: &'a str,
+    lines: &'a [Line],
+    errors: Vec<CompileError>,
+    warnings: Vec<Warning>,
+    pairs: Pairs,
 }
 
-// ------------------------------------------------------------------- AST ---
-
-#[derive(Debug)]
-pub(crate) struct Stmt {
-    pub kind: StmtKind,
-    pub line: usize,
-    /// Poziția cuvântului-cheie care începe comanda.
-    pub span: Range<usize>,
-}
-
-#[derive(Debug)]
-pub(crate) enum StmtKind {
-    Act(Action),
-    Repeat {
-        n: u32,
-        n_span: Range<usize>,
-        body: Vec<Stmt>,
-    },
-    While(Cond, Vec<Stmt>),
-    If(Cond, Box<Stmt>, Option<Box<Stmt>>),
-    /// Numele normalizat, textul original și poziția numelui.
-    Call(String, String, Range<usize>),
-    /// Loc rămas gol din cauza unei erori.
-    Invalid,
-}
-
-#[derive(Debug)]
-pub(crate) struct ProcDef {
-    pub name: String,
-    pub text: String,
-    pub body: Vec<Stmt>,
-    pub line: usize,
-    pub span: Range<usize>,
-}
-
-#[derive(Debug)]
-pub(crate) struct Ast {
-    pub procs: Vec<ProcDef>,
-    pub main: Vec<Stmt>,
-    /// Poziția parantezei `[` (dacă există).
-    pub main_at: Option<(usize, Range<usize>)>,
-}
-
-// ---------------------------------------------------------------- Parser ---
-
-/// Parser care nu se oprește la prima greșeală: o notează, sare peste restul
-/// rândului și continuă, ca analizorul să poată arăta toate erorile odată.
-struct Parser<'a> {
-    toks: Vec<Token>,
-    pos: usize,
-    end_line: usize,
-    end_pos: usize,
-    errors: &'a mut Vec<CompileError>,
-}
-
-impl Parser<'_> {
-    fn peek(&self) -> Option<&Token> {
-        self.toks.get(self.pos)
-    }
-
-    fn peek_kw(&self) -> Option<Kw> {
-        match self.peek()?.tok {
-            Tok::Word(ref w) => keyword(w),
-            _ => None,
-        }
-    }
-
-    fn eat_kw(&mut self, kw: Kw) -> bool {
-        let found = self.peek_kw() == Some(kw);
-        self.pos += usize::from(found);
-        found
-    }
-
-    /// Rândul și poziția cuvântului curent (sau sfârșitul textului).
-    fn here(&self) -> (usize, Range<usize>) {
-        self.peek()
-            .map_or((self.end_line, self.end_pos..self.end_pos), |t| {
-                (t.line, t.span.clone())
-            })
-    }
-
-    fn error(&mut self, line: usize, span: Range<usize>, kind: ErrorKind, hint: Option<String>) {
+impl Checker<'_> {
+    fn err(&mut self, i: usize, kind: ErrorKind) {
+        let l = &self.lines[i];
         self.errors.push(CompileError {
-            line,
-            span,
+            line: l.no,
+            span: l.span.clone(),
             kind,
-            hint,
+            hint: None,
         });
     }
 
-    fn error_here(&mut self, kind: ErrorKind) {
-        let (line, span) = self.here();
-        self.error(line, span, kind, None);
+    fn warn(&mut self, i: usize, kind: WarningKind) {
+        let l = &self.lines[i];
+        self.warnings.push(Warning {
+            line: l.no,
+            span: l.span.clone(),
+            kind,
+        });
     }
 
-    /// Cuvinte la care se oprește un bloc.
-    fn at_block_end(&self) -> bool {
-        match self.peek() {
-            None => true,
-            Some(t) if matches!(t.tok, Tok::Open | Tok::Close) => true,
-            _ => matches!(self.peek_kw(), Some(Kw::End | Kw::Procedure)),
-        }
-    }
-
-    /// După o eroare: sare peste cuvântul greșit și restul rândului,
-    /// dar nu peste cuvintele care închid blocuri.
-    fn recover(&mut self, before: usize) {
-        if self.pos == before && !self.at_block_end() {
-            self.pos += 1;
-        }
-        let Some(line) = self.pos.checked_sub(1).map(|i| self.toks[i].line) else {
-            return;
-        };
-        while self.peek().is_some_and(|t| t.line == line) && !self.at_block_end() {
-            self.pos += 1;
-        }
-    }
-
-    fn cond(&mut self) -> Cond {
-        let negated = self.eat_kw(Kw::Not);
-        let kind = match self.peek_kw() {
-            Some(Kw::Border) => CondKind::Border,
-            Some(Kw::Line) => CondKind::Line,
-            _ => {
-                match self.peek().cloned() {
-                    Some(Token {
-                        tok: Tok::Word(w),
-                        text,
-                        line,
-                        span,
-                    }) if keyword(&w).is_none() => {
-                        let hint = crate::check::suggest(&w, &text, CONDITION_WORDS);
-                        self.error(line, span, ErrorKind::UnknownCondition(text), hint);
-                        self.pos += 1;
-                    }
-                    _ => self.error_here(ErrorKind::ExpectedCondition),
-                }
-                return Cond {
-                    negated,
-                    kind: CondKind::Border,
-                };
-            }
-        };
-        self.pos += 1;
-        Cond { negated, kind }
-    }
-
-    /// Citește `SFÎRȘITUL <tip>`; tipul poate lipsi.
-    fn end(&mut self, kind: BlockKind, open_line: usize, open_span: &Range<usize>) {
-        if !self.eat_kw(Kw::End) {
-            self.error(
-                open_line,
-                open_span.clone(),
-                ErrorKind::MissingEnd(kind),
-                None,
-            );
-            return;
-        }
-        if let Some(Token {
-            tok: Tok::Word(w),
-            line,
-            span,
-            ..
-        }) = self.peek().cloned()
-            && let Some(found) = end_kind(&w)
-        {
-            if found != kind {
-                self.error(line, span, ErrorKind::WrongEnd { expected: kind }, None);
-            }
-            self.pos += 1;
-        }
-    }
-
-    /// SFÎRȘITUL rătăcit: îl raportează și îl sare împreună cu tipul lui.
-    fn stray_end(&mut self) {
-        self.error_here(ErrorKind::StrayEnd);
-        self.pos += 1;
-        if let Some(Token {
-            tok: Tok::Word(w), ..
-        }) = self.peek()
-            && end_kind(w).is_some()
-        {
-            self.pos += 1;
-        }
-    }
-
-    /// Instrucțiuni până la SFÎRȘITUL, PROCEDURA, `[` sau `]`.
-    fn block(&mut self) -> Vec<Stmt> {
-        let mut out = Vec::new();
-        while !self.at_block_end() {
-            let before = self.pos;
-            match self.stmt() {
-                Some(s) => out.push(s),
-                None => self.recover(before),
-            }
-        }
-        out
-    }
-
-    /// Comanda de după DACĂ sau ALTFEL.
-    fn branch(&mut self) -> Box<Stmt> {
-        let (line, span) = self.here();
-        let before = self.pos;
-        Box::new(self.stmt().unwrap_or_else(|| {
-            self.recover(before);
-            Stmt {
-                kind: StmtKind::Invalid,
-                line,
-                span,
-            }
-        }))
-    }
-
-    fn stmt(&mut self) -> Option<Stmt> {
-        let Some(t) = self.peek().cloned() else {
-            self.error_here(ErrorKind::ExpectedCommand);
-            return None;
-        };
-        let Token { line, span, .. } = t;
-        let kw = match &t.tok {
-            Tok::Word(w) => match keyword(w) {
-                Some(kw) => kw,
-                None => {
-                    let hint = crate::check::suggest(w, &t.text, COMMAND_WORDS);
-                    self.error(line, span, ErrorKind::UnknownWord(t.text), hint);
-                    return None;
-                }
-            },
-            Tok::Number(_) => {
-                self.error(line, span, ErrorKind::UnexpectedToken(t.text), None);
-                return None;
-            }
-            Tok::Open | Tok::Close => {
-                self.error_here(ErrorKind::ExpectedCommand);
-                return None;
-            }
-        };
-        let kind = match kw {
-            Kw::End | Kw::Procedure => {
-                self.error_here(ErrorKind::ExpectedCommand);
-                return None;
-            }
-            Kw::Else => {
-                self.error(line, span, ErrorKind::StrayElse, None);
-                return None;
-            }
-            Kw::Times | Kw::Then | Kw::Not | Kw::Border | Kw::Line => {
-                self.error(line, span, ErrorKind::UnexpectedToken(t.text), None);
-                return None;
-            }
-            Kw::Step => StmtKind::Act(Action::Step),
-            Kw::Jump => StmtKind::Act(Action::Jump),
-            Kw::Rotate => StmtKind::Act(Action::Rotate),
-            Kw::Repeat => {
-                self.pos += 1;
-                let (n, n_span) = match self.peek().cloned() {
-                    Some(Token {
-                        tok: Tok::Number(n),
-                        span: n_span,
-                        ..
-                    }) => {
-                        self.pos += 1;
-                        let n = u32::try_from(n).unwrap_or_else(|_| {
-                            self.error(line, n_span.clone(), ErrorKind::NumberTooLarge, None);
-                            1
-                        });
-                        (n, n_span)
-                    }
-                    _ => {
-                        self.error_here(ErrorKind::ExpectedNumber);
-                        // Sare peste ce a scris elevul în loc de număr, până la ORI.
-                        while let Some(Token {
-                            tok: Tok::Word(w),
-                            line: l,
-                            ..
-                        }) = self.peek()
-                            && *l == line
-                            && keyword(w).is_none()
-                        {
-                            self.pos += 1;
-                        }
-                        // „REPETĂ de 3 ORI”: numărul de după cuvântul în plus e folosit.
-                        match self.peek().cloned() {
-                            Some(Token {
-                                tok: Tok::Number(n),
-                                span: n_span,
-                                line: l,
-                                ..
-                            }) if l == line => {
-                                self.pos += 1;
-                                (u32::try_from(n).unwrap_or(1), n_span)
-                            }
-                            _ => (1, span.clone()),
-                        }
-                    }
-                };
-                self.eat_kw(Kw::Times);
-                let body = self.block();
-                self.end(BlockKind::Repeat, line, &span);
-                return Some(Stmt {
-                    kind: StmtKind::Repeat { n, n_span, body },
-                    line,
-                    span,
-                });
-            }
-            Kw::While => {
-                self.pos += 1;
-                let c = self.cond();
-                let body = self.block();
-                self.end(BlockKind::Cycle, line, &span);
-                return Some(Stmt {
-                    kind: StmtKind::While(c, body),
-                    line,
-                    span,
-                });
-            }
-            Kw::If => {
-                self.pos += 1;
-                let c = self.cond();
-                self.eat_kw(Kw::Then);
-                let then = self.branch();
-                let other = self.eat_kw(Kw::Else).then(|| self.branch());
-                return Some(Stmt {
-                    kind: StmtKind::If(c, then, other),
-                    line,
-                    span,
-                });
-            }
-            Kw::Execute => {
-                self.pos += 1;
-                return match self.peek().cloned() {
-                    Some(Token {
-                        tok: Tok::Word(w),
-                        text,
-                        span: name_span,
-                        ..
-                    }) if keyword(&w).is_none() => {
-                        self.pos += 1;
-                        Some(Stmt {
-                            kind: StmtKind::Call(w, text, name_span),
-                            line,
-                            span,
-                        })
-                    }
-                    _ => {
-                        self.error_here(ErrorKind::ExpectedName);
+    /// Potrivește ciclurile și condițiile din corpul `body` (indici de rând).
+    fn body(&mut self, body: Range<usize>) {
+        let mut stack: Vec<Open> = Vec::new();
+        let mut crossed = false;
+        for i in body {
+            // Un rând greșit care începe ca un ciclu / o condiție deschide totuși
+            // blocul, ca SFÎRȘITUL lui să nu fie raportat a doua oară.
+            let opens = match &self.lines[i].kind {
+                Kind::Bad(..) => {
+                    let c = canonical(&self.src[self.lines[i].span.clone()]);
+                    if after_any(&c, REPEAT).is_some() || after_any(&c, WHILE).is_some() {
+                        Some(Open::Cycle(i))
+                    } else if after_any(&c, IF).is_some() {
+                        Some(Open::If(i))
+                    } else {
                         None
                     }
-                };
+                }
+                _ => None,
+            };
+            if let Some(o) = opens {
+                stack.push(o);
+                continue;
             }
-        };
-        self.pos += 1;
-        Some(Stmt { kind, line, span })
+            match self.lines[i].kind {
+                Kind::Repeat(_) | Kind::While(_) => stack.push(Open::Cycle(i)),
+                Kind::If(_) => stack.push(Open::If(i)),
+                Kind::EndCycle => {
+                    match stack.iter().rposition(|o| matches!(o, Open::Cycle(_))) {
+                        Some(p) => {
+                            let Open::Cycle(s) = stack.remove(p) else { unreachable!() };
+                            if p != stack.len() && !crossed {
+                                crossed = true;
+                                self.warn(i, WarningKind::CycleClosedInsideCondition);
+                            }
+                            self.pairs.cycle_end.insert(s, i);
+                            self.pairs.cycle_start.insert(i, s);
+                        }
+                        None => self.err(i, ErrorKind::StrayEndCycle),
+                    }
+                }
+                Kind::Else => {
+                    let open = stack
+                        .iter()
+                        .rev()
+                        .find_map(|o| match o {
+                            Open::If(s) => Some(*s),
+                            Open::Cycle(_) => None,
+                        })
+                        .filter(|s| !self.pairs.if_else.contains_key(s));
+                    match open {
+                        Some(s) => {
+                            self.pairs.if_else.insert(s, i);
+                        }
+                        None => self.err(i, ErrorKind::StrayElse),
+                    }
+                }
+                Kind::EndIf => match stack.iter().rposition(|o| matches!(o, Open::If(_))) {
+                    Some(p) => {
+                        let Open::If(s) = stack.remove(p) else { unreachable!() };
+                        if p != stack.len() && !crossed {
+                            crossed = true;
+                            self.warn(i, WarningKind::CycleClosedInsideCondition);
+                        }
+                        self.pairs.if_end.insert(s, i);
+                        if let Some(&e) = self.pairs.if_else.get(&s) {
+                            self.pairs.else_end.insert(e, i);
+                        }
+                    }
+                    None => self.err(i, ErrorKind::StrayEndCondition),
+                },
+                _ => {}
+            }
+        }
+        for o in stack {
+            let (Open::Cycle(s) | Open::If(s)) = o;
+            if matches!(self.lines[s].kind, Kind::Bad(..)) {
+                continue;
+            }
+            match o {
+                Open::Cycle(s) => self.err(s, ErrorKind::UnclosedCycle),
+                Open::If(s) => self.err(s, ErrorKind::UnclosedCondition),
+            }
+        }
     }
 
-    fn procedure(&mut self, procs: &mut Vec<ProcDef>) {
-        let Token { line, span, .. } = self.toks[self.pos].clone();
-        self.pos += 1;
-        let name = match self.peek().cloned() {
-            Some(Token {
-                tok: Tok::Word(w),
-                text,
-                span: name_span,
-                line: name_line,
-            }) if keyword(&w).is_none() && name_line == line => {
-                self.pos += 1;
-                if procs.iter().any(|p| p.name == w) {
-                    self.error(
-                        line,
-                        name_span.clone(),
-                        ErrorKind::DuplicateProcedure(text.clone()),
-                        None,
-                    );
-                }
-                Some((w, text, name_span))
+    /// Un ciclu „cît timp” fără mișcare sau apel în corp.
+    fn loop_warnings(&mut self) {
+        let mut found = Vec::new();
+        for (&s, &e) in &self.pairs.cycle_end {
+            if matches!(self.lines[s].kind, Kind::While(_))
+                && !self.lines[s + 1..e].iter().any(|l| {
+                    matches!(l.kind, Kind::Act(Action::Step | Action::Jump) | Kind::Call(..))
+                })
+            {
+                found.push(s);
             }
-            _ => {
-                self.error_here(ErrorKind::ExpectedName);
-                None
-            }
-        };
-        let body = self.block();
-        self.end(BlockKind::Procedure, line, &span);
-        if let Some((name, text, span)) = name
-            && !procs.iter().any(|p| p.name == name)
-        {
-            procs.push(ProcDef {
-                name,
-                text,
-                body,
-                line,
-                span,
+        }
+        found.sort_unstable();
+        for s in found {
+            self.warn(s, WarningKind::LoopWithoutMovement);
+        }
+    }
+}
+
+pub fn analyze(src: &str) -> Analysis {
+    let lines = lines(src);
+    let mut ck = Checker {
+        src,
+        lines: &lines,
+        errors: Vec::new(),
+        warnings: Vec::new(),
+        pairs: Pairs::default(),
+    };
+
+    // Erorile de pe rânduri.
+    for l in &lines {
+        if let Kind::Bad(k, r, hint) = &l.kind {
+            let s = l.span.start;
+            ck.errors.push(CompileError {
+                line: l.no,
+                span: s + r.start..s + r.end,
+                kind: k.clone(),
+                hint: hint.clone(),
             });
         }
     }
 
-    /// Conținutul dintre `[` și `]`.
-    fn main_body(&mut self, open: &Token, procs: &mut Vec<ProcDef>) -> Vec<Stmt> {
-        let mut body = Vec::new();
-        loop {
-            body.extend(self.block());
-            match self.peek().cloned() {
-                Some(Token {
-                    tok: Tok::Close, ..
-                }) => {
-                    self.pos += 1;
-                    return body;
-                }
-                Some(Token {
-                    tok: Tok::Open,
-                    line,
-                    span,
-                    ..
-                }) => {
-                    self.error(line, span, ErrorKind::UnexpectedToken("[".into()), None);
-                    self.pos += 1;
-                }
-                Some(t) if self.peek_kw() == Some(Kw::Procedure) => {
-                    self.error(t.line, t.span, ErrorKind::ProcedureInMain, None);
-                    self.procedure(procs);
-                }
-                Some(_) => self.stray_end(),
-                None => {
-                    self.error(
-                        open.line,
-                        open.span.clone(),
-                        ErrorKind::MissingMainEnd,
-                        None,
-                    );
-                    return body;
-                }
+    // Structura: proceduri, apoi ÎNCEPUT … SFÎRȘIT DE ALGORITM.
+    #[derive(PartialEq)]
+    enum Phase {
+        Before,
+        Proc(usize),
+        Main,
+        After,
+    }
+    let mut phase = Phase::Before;
+    let mut procs: Vec<(usize, Range<usize>)> = Vec::new(); // antet, corp
+    let mut main: Option<Range<usize>> = None;
+    let mut begin = None;
+    let mut seen_end = false;
+    for (i, l) in lines.iter().enumerate() {
+        match (&phase, &l.kind) {
+            // Un antet de procedură greșit deschide totuși procedura.
+            (Phase::Before, Kind::Bad(..))
+                if after_any(&canonical(&src[l.span.clone()]), PROC).is_some() =>
+            {
+                phase = Phase::Proc(i);
+            }
+            (_, Kind::Bad(..)) | (_, Kind::Blank | Kind::Comment) => {}
+            (Phase::Before, Kind::Proc(..)) => phase = Phase::Proc(i),
+            (Phase::Before, Kind::EndProc) => ck.err(i, ErrorKind::StrayEndProcedure),
+            (Phase::Before, Kind::Begin) => {
+                begin = Some(i);
+                phase = Phase::Main;
+            }
+            (Phase::Before, Kind::End) => {
+                ck.err(i, ErrorKind::MissingBegin);
+                seen_end = true;
+                phase = Phase::After;
+            }
+            (Phase::Before, _) => ck.err(i, ErrorKind::CommandBeforeBegin),
+            (Phase::Proc(h), Kind::EndProc) => {
+                procs.push((*h, h + 1..i));
+                phase = Phase::Before;
+            }
+            (Phase::Proc(h), Kind::Proc(..)) => {
+                ck.err(*h, ErrorKind::ProcedureWithoutEnd);
+                procs.push((*h, h + 1..i));
+                phase = Phase::Proc(i);
+            }
+            (Phase::Proc(h), Kind::Begin) => {
+                ck.err(*h, ErrorKind::ProcedureWithoutEnd);
+                procs.push((*h, h + 1..i));
+                begin = Some(i);
+                phase = Phase::Main;
+            }
+            (Phase::Proc(_), _) => {}
+            (Phase::Main, Kind::Begin) => ck.err(i, ErrorKind::DuplicateBegin),
+            (Phase::Main, Kind::End) => {
+                let b = begin.expect("început");
+                main = Some(b + 1..i);
+                seen_end = true;
+                phase = Phase::After;
+            }
+            (Phase::Main, Kind::EndProc) => ck.err(i, ErrorKind::EndProcedureInMain),
+            (Phase::Main, Kind::Proc(..)) => ck.err(i, ErrorKind::ProcedureInMain),
+            (Phase::Main, _) => {}
+            (Phase::After, Kind::Begin | Kind::End) => ck.err(i, ErrorKind::DuplicateBegin),
+            (Phase::After, _) => ck.err(i, ErrorKind::TextAfterEnd),
+        }
+    }
+    let end_span = src.len()..src.len();
+    let last_line = lines.len();
+    match phase {
+        Phase::Proc(h) => {
+            ck.err(h, ErrorKind::ProcedureWithoutEnd);
+            procs.push((h, h + 1..lines.len()));
+            if begin.is_none() && !seen_end {
+                ck.errors.push(CompileError {
+                    line: last_line,
+                    span: end_span.clone(),
+                    kind: ErrorKind::MissingBegin,
+                    hint: None,
+                });
+            }
+        }
+        Phase::Before if !seen_end => ck.errors.push(CompileError {
+            line: last_line,
+            span: end_span.clone(),
+            kind: ErrorKind::MissingBegin,
+            hint: None,
+        }),
+        Phase::Main => {
+            ck.errors.push(CompileError {
+                line: last_line,
+                span: end_span,
+                kind: ErrorKind::MissingEnd,
+                hint: None,
+            });
+            main = begin.map(|b| b + 1..lines.len());
+        }
+        _ => {}
+    }
+
+    // Procedurile: nume unice.
+    let mut names: HashMap<String, usize> = HashMap::new();
+    for &(h, _) in &procs {
+        if let Kind::Proc(name, key) = &lines[h].kind {
+            if names.contains_key(key) {
+                ck.err(h, ErrorKind::DuplicateProcedure(name.clone()));
+            } else {
+                names.insert(key.clone(), h);
             }
         }
     }
 
-    fn program(&mut self) -> Ast {
-        let mut procs = Vec::new();
-        let mut main: Option<Vec<Stmt>> = None;
-        let mut main_at = None;
-        let mut loose: Vec<Stmt> = Vec::new();
-        let mut reported_after_main = false;
+    // Ciclurile și condițiile din fiecare corp.
+    for (_, body) in &procs {
+        ck.body(body.clone());
+    }
+    if let Some(m) = &main {
+        ck.body(m.clone());
+    }
 
-        while let Some(t) = self.peek().cloned() {
-            if main.is_some() && !reported_after_main {
-                self.error(t.line, t.span.clone(), ErrorKind::TextAfterProgram, None);
-                reported_after_main = true;
+    // Apelurile.
+    let keys: Vec<String> = names.keys().cloned().collect();
+    let key_refs: Vec<&str> = keys.iter().map(String::as_str).collect();
+    let mut called: Vec<String> = Vec::new();
+    for (i, l) in lines.iter().enumerate() {
+        if let Kind::Call(name, key) = &l.kind {
+            if names.contains_key(key) {
+                called.push(key.clone());
+            } else {
+                let hint = suggest(key, name, &key_refs);
+                let s = l.span.end - name.len();
+                ck.errors.push(CompileError {
+                    line: lines[i].no,
+                    span: s..l.span.end,
+                    kind: ErrorKind::UnknownProcedure(name.clone()),
+                    hint,
+                });
             }
-            match t.tok {
-                Tok::Open => {
-                    self.pos += 1;
-                    let body = self.main_body(&t, &mut procs);
-                    if main.is_none() {
-                        main = Some(body);
-                        main_at = Some((t.line, t.span.clone()));
-                    }
-                }
-                Tok::Close => {
-                    self.error(t.line, t.span, ErrorKind::StrayClose, None);
-                    self.pos += 1;
-                }
-                _ => match self.peek_kw() {
-                    Some(Kw::Procedure) => self.procedure(&mut procs),
-                    Some(Kw::End) => self.stray_end(),
-                    _ => {
-                        let before = self.pos;
-                        match self.stmt() {
-                            Some(s) if main.is_none() => loose.push(s),
-                            Some(_) => {}
-                            None => self.recover(before),
-                        }
-                    }
-                },
-            }
-        }
-
-        let main = match main {
-            Some(m) => {
-                // Programul fără [ ] e permis, dar comenzile libere înainte de [ nu.
-                if let Some(s) = loose.first() {
-                    self.error(s.line, s.span.clone(), ErrorKind::CommandOutsideMain, None);
-                }
-                m
-            }
-            None => loose,
-        };
-        Ast {
-            procs,
-            main,
-            main_at,
         }
     }
-}
 
-/// Rezultatul analizei: toate erorile, avertismentele și programul (dacă nu are erori).
-#[derive(Debug, Default)]
-pub struct Analysis {
-    pub errors: Vec<CompileError>,
-    pub warnings: Vec<crate::check::Warning>,
-    pub program: Option<Program>,
-}
+    // Avertismente.
+    ck.loop_warnings();
+    for &(h, ref body) in &procs {
+        let Kind::Proc(name, key) = &lines[h].kind else { continue };
+        if !called.contains(key) {
+            ck.warn(h, WarningKind::UnusedProcedure(name.clone()));
+        }
+        let mut depth = 0i32;
+        for i in body.clone() {
+            match &lines[i].kind {
+                Kind::Repeat(_) | Kind::While(_) | Kind::If(_) => depth += 1,
+                Kind::EndCycle | Kind::EndIf => depth -= 1,
+                Kind::Call(_, k) if k == key && depth <= 0 => {
+                    ck.warn(i, WarningKind::EndlessRecursion(name.clone()));
+                    break;
+                }
+                _ => {}
+            }
+        }
+    }
+    if let Some(m) = &main
+        && !lines[m.clone()]
+            .iter()
+            .any(|l| matches!(l.kind, Kind::Act(_) | Kind::Call(..)))
+    {
+        let b = begin.expect("început");
+        ck.warn(b, WarningKind::EmptyProgram);
+    }
 
-/// Analizează textul: găsește toate greșelile și, dacă nu sunt, îl compilează.
-pub fn analyze(src: &str) -> Analysis {
-    let mut errors = Vec::new();
-    let toks = lex(src, &mut errors);
-    let mut p = Parser {
-        toks,
-        pos: 0,
-        end_line: src.lines().count().max(1),
-        end_pos: src.trim_end().len(),
-        errors: &mut errors,
+    ck.errors.sort_by_key(|e| (e.line, e.span.start));
+    ck.warnings.sort_by_key(|w| (w.line, w.span.start));
+    let program = if ck.errors.is_empty() {
+        Some(generate(&lines, &ck.pairs, &names, begin.expect("început")))
+    } else {
+        None
     };
-    let ast = p.program();
-    let warnings = crate::check::check(&ast, &mut errors);
-
-    // Un comentariu neînchis ascunde restul textului: blocurile „neînchise” sunt doar urmări ale lui.
-    if errors.iter().any(|e| e.kind == ErrorKind::UnclosedComment) {
-        errors.retain(|e| !matches!(e.kind, ErrorKind::MissingEnd(_) | ErrorKind::MissingMainEnd));
-    }
-    errors.sort_by_key(|e| (e.span.start, e.line));
-    errors.dedup_by(|a, b| a.span == b.span && a.line == b.line);
-    let program = errors.is_empty().then(|| generate(&ast, src));
     Analysis {
-        errors,
-        warnings,
+        errors: ck.errors,
+        warnings: ck.warnings,
         program,
     }
 }
 
-/// Compilează textul unui program Robocert; întoarce prima eroare.
-#[cfg(test)]
-pub fn compile(src: &str) -> Result<Program, CompileError> {
-    let mut a = analyze(src);
-    a.program.ok_or_else(|| a.errors.swap_remove(0))
-}
-
-// -------------------------------------------------------------- Compiler ---
-
-struct Compiler<'a> {
-    code: Vec<Instr>,
-    lines: Vec<usize>,
-    procs: &'a HashMap<String, usize>,
-    /// (index instrucțiune Call, nume procedură) — completate la final.
-    calls: Vec<(usize, String)>,
-}
-
-impl Compiler<'_> {
-    fn emit(&mut self, i: Instr, line: usize) -> usize {
-        self.code.push(i);
-        self.lines.push(line);
-        self.code.len() - 1
+/// Câte instrucțiuni produce un rând.
+fn size(k: &Kind) -> usize {
+    match k {
+        Kind::Act(_) | Kind::Call(..) | Kind::While(_) | Kind::EndCycle | Kind::If(_) | Kind::Else
+        | Kind::EndProc | Kind::End => 1,
+        Kind::Repeat(_) => 2,
+        _ => 0,
     }
+}
 
-    fn patch(&mut self, at: usize, target: usize) {
-        match &mut self.code[at] {
-            Instr::CountDown(t) | Instr::Jump(t) | Instr::JumpUnless(_, t) => *t = target,
-            _ => unreachable!(),
+fn generate(lines: &[Line], p: &Pairs, names: &HashMap<String, usize>, begin: usize) -> Program {
+    // Prima instrucțiune a fiecărui rând (și una în plus la sfârșit).
+    let mut at = Vec::with_capacity(lines.len() + 1);
+    let mut n = 0;
+    for l in lines {
+        at.push(n);
+        n += size(&l.kind);
+    }
+    at.push(n);
+    let mut code = Vec::with_capacity(n);
+    let mut nos = Vec::with_capacity(n);
+    for (i, l) in lines.iter().enumerate() {
+        let mut emit = |ins: Instr| {
+            code.push(ins);
+            nos.push(l.no);
+        };
+        match &l.kind {
+            Kind::Act(a) => emit(Instr::Act(*a)),
+            Kind::Call(_, key) => emit(Instr::Call(at[names[key] + 1])),
+            Kind::Repeat(count) => {
+                emit(Instr::PushCount(*count));
+                emit(Instr::CountDown(at[p.cycle_end[&i]] + 1));
+            }
+            Kind::While(c) => emit(Instr::JumpUnless(*c, at[p.cycle_end[&i]] + 1)),
+            Kind::EndCycle => {
+                let s = p.cycle_start[&i];
+                let back = match lines[s].kind {
+                    Kind::Repeat(_) => at[s] + 1,
+                    _ => at[s],
+                };
+                emit(Instr::Jump(back));
+            }
+            Kind::If(c) => {
+                let target = match p.if_else.get(&i) {
+                    Some(&e) => at[e] + 1,
+                    None => at[p.if_end[&i]],
+                };
+                emit(Instr::JumpUnless(*c, target));
+            }
+            Kind::Else => emit(Instr::Jump(at[p.else_end[&i]])),
+            Kind::EndProc => emit(Instr::Return),
+            Kind::End => emit(Instr::Halt),
+            _ => {}
         }
-    }
-
-    fn stmts(&mut self, body: &[Stmt]) {
-        body.iter().for_each(|s| self.stmt(s));
-    }
-
-    fn stmt(&mut self, s: &Stmt) {
-        let line = s.line;
-        match &s.kind {
-            StmtKind::Act(a) => {
-                self.emit(Instr::Act(*a), line);
-            }
-            StmtKind::Repeat { n, body, .. } => {
-                self.emit(Instr::PushCount(*n), line);
-                let top = self.emit(Instr::CountDown(0), line);
-                self.stmts(body);
-                self.emit(Instr::Jump(top), line);
-                let end = self.code.len();
-                self.patch(top, end);
-            }
-            StmtKind::While(c, body) => {
-                let top = self.emit(Instr::JumpUnless(*c, 0), line);
-                self.stmts(body);
-                self.emit(Instr::Jump(top), line);
-                let end = self.code.len();
-                self.patch(top, end);
-            }
-            StmtKind::If(c, then, other) => {
-                let test = self.emit(Instr::JumpUnless(*c, 0), line);
-                self.stmt(then);
-                if let Some(other) = other {
-                    let skip = self.emit(Instr::Jump(0), line);
-                    let else_at = self.code.len();
-                    self.patch(test, else_at);
-                    self.stmt(other);
-                    let end = self.code.len();
-                    self.patch(skip, end);
-                } else {
-                    let end = self.code.len();
-                    self.patch(test, end);
-                }
-            }
-            StmtKind::Call(name, ..) => {
-                debug_assert!(self.procs.contains_key(name));
-                let at = self.emit(Instr::Call(0), line);
-                self.calls.push((at, name.clone()));
-            }
-            StmtKind::Invalid => {}
-        }
-    }
-}
-
-/// Generează codul pentru un program fără erori.
-fn generate(ast: &Ast, src: &str) -> Program {
-    let last_line = src.lines().count().max(1);
-    let index: HashMap<String, usize> = ast
-        .procs
-        .iter()
-        .enumerate()
-        .map(|(i, p)| (p.name.clone(), i))
-        .collect();
-    let mut c = Compiler {
-        code: Vec::new(),
-        lines: Vec::new(),
-        procs: &index,
-        calls: Vec::new(),
-    };
-
-    c.stmts(&ast.main);
-    c.emit(Instr::Halt, last_line);
-
-    let mut starts = Vec::new();
-    for p in &ast.procs {
-        starts.push(c.code.len());
-        c.stmts(&p.body);
-        c.emit(Instr::Return, p.line);
-    }
-    for (at, name) in std::mem::take(&mut c.calls) {
-        c.code[at] = Instr::Call(starts[index[&name]]);
     }
     Program {
-        code: c.code,
-        lines: c.lines,
-        entry: 0,
+        code,
+        lines: nos,
+        entry: at[begin + 1],
     }
 }
 
-// ------------------------------------------------------- Syntax colouring ---
+/// Prima eroare sau programul compilat.
+pub fn compile(src: &str) -> Result<Program, CompileError> {
+    let a = analyze(src);
+    match a.errors.into_iter().next() {
+        Some(e) => Err(e),
+        None => Ok(a.program.expect("program fără erori")),
+    }
+}
+
+// ------------------------------------------------------------- Editorul ----
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TokenClass {
@@ -1010,78 +1133,78 @@ pub enum TokenClass {
 }
 
 /// Împarte textul în segmente colorate pentru editor (nu dă erori).
-pub fn highlight(src: &str) -> Vec<(std::ops::Range<usize>, TokenClass)> {
+pub fn highlight(src: &str) -> Vec<(Range<usize>, TokenClass)> {
     let mut out = Vec::new();
-    let mut it = src.char_indices().peekable();
-    while let Some((i, c)) = it.next() {
-        let mut end = i + c.len_utf8();
-        let class = if c == '/' && it.peek().is_some_and(|&(_, c)| c == '/') {
-            while let Some(&(j, c)) = it.peek() {
-                if c == '\n' {
-                    break;
-                }
-                end = j + c.len_utf8();
-                it.next();
+    for l in lines(src) {
+        let text = &src[l.span.clone()];
+        let base = match class_of(&l.kind) {
+            LineClass::Comment => {
+                out.push((l.span.clone(), TokenClass::Comment));
+                continue;
             }
-            TokenClass::Comment
-        } else if c == '*' {
-            for (j, c) in it.by_ref() {
-                end = j + c.len_utf8();
-                if c == '*' {
-                    break;
-                }
-            }
-            TokenClass::Comment
-        } else if is_word_char(c) {
-            while let Some(&(j, c)) = it.peek() {
-                if !is_word_char(c) {
-                    break;
-                }
-                end = j + c.len_utf8();
-                it.next();
-            }
-            let word = &src[i..end];
-            if word.chars().all(|c| c.is_ascii_digit()) {
-                TokenClass::Number
-            } else {
-                let w = normalize(word);
-                match keyword(&w) {
-                    Some(Kw::Step | Kw::Jump | Kw::Rotate) => TokenClass::Action,
-                    Some(Kw::Border | Kw::Line | Kw::Not) => TokenClass::Condition,
-                    Some(_) => TokenClass::Control,
-                    None if end_kind(&w).is_some() => TokenClass::Control,
-                    None => TokenClass::Plain,
-                }
-            }
-        } else if c == '[' || c == ']' {
-            TokenClass::Bracket
-        } else {
-            TokenClass::Plain
+            LineClass::Begin => TokenClass::Bracket,
+            LineClass::Simple | LineClass::Color | LineClass::Special => TokenClass::Action,
+            LineClass::Cycle | LineClass::Condition | LineClass::Procedure => TokenClass::Control,
+            LineClass::Unknown => TokenClass::Plain,
         };
-        out.push((i..end, class));
+        let is_named = matches!(l.kind, Kind::Proc(..) | Kind::Call(..));
+        let mut first = true;
+        for (i, w) in word_ranges(text) {
+            let word = &text[i..i + w];
+            let n = normalize(word);
+            let class = if word.chars().all(|c| c.is_ascii_digit()) {
+                TokenClass::Number
+            } else if CONDITION_WORDS.contains(&n.as_str()) {
+                TokenClass::Condition
+            } else if is_named && !first {
+                TokenClass::Plain
+            } else {
+                base
+            };
+            first = false;
+            let s = l.span.start + i;
+            out.push((s..s + w, class));
+        }
     }
     out
 }
 
-// ----------------------------------------------------------- Completare ----
+/// Cuvintele unui rând: (început, lungime) în octeți.
+fn word_ranges(text: &str) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    let mut start = None;
+    for (i, c) in text.char_indices() {
+        let sep = c.is_whitespace();
+        match (start, sep) {
+            (None, false) => start = Some(i),
+            (Some(s), true) => {
+                out.push((s, i - s));
+                start = None;
+            }
+            _ => {}
+        }
+    }
+    if let Some(s) = start {
+        out.push((s, text.len() - s));
+    }
+    out
+}
 
 /// Cuvântul este ALTFEL (în oricare limbă).
 pub fn is_else(word: &str) -> bool {
-    keyword(&normalize(word)) == Some(Kw::Else)
+    ELSE.contains(&normalize(word).as_str())
 }
 
 /// Numele procedurilor definite în program, așa cum sunt scrise.
 pub fn procedure_names(src: &str) -> Vec<String> {
-    let toks = lex(src, &mut Vec::new());
     let mut out: Vec<String> = Vec::new();
-    for w in toks.windows(2) {
-        if let (Tok::Word(a), Tok::Word(b)) = (&w[0].tok, &w[1].tok)
-            && keyword(a) == Some(Kw::Procedure)
-            && keyword(b).is_none()
-            && w[0].line == w[1].line
-            && !out.iter().any(|n| normalize(n) == *b)
+    let mut keys: Vec<String> = Vec::new();
+    for l in lines(src) {
+        if let Kind::Proc(name, key) = l.kind
+            && !keys.contains(&key)
         {
-            out.push(w[1].text.clone());
+            keys.push(key);
+            out.push(name);
         }
     }
     out
@@ -1089,389 +1212,408 @@ pub fn procedure_names(src: &str) -> Vec<String> {
 
 /// Blocul cel mai interior rămas deschis la sfârșitul textului.
 pub fn open_block(src: &str) -> Option<BlockKind> {
-    let mut stack = Vec::new();
-    let mut after_end = false;
-    for t in lex(src, &mut Vec::new()) {
-        let Tok::Word(w) = &t.tok else {
-            if matches!(t.tok, Tok::Open | Tok::Close) {
+    let mut outer: Option<BlockKind> = None;
+    let mut stack: Vec<BlockKind> = Vec::new();
+    for l in lines(src) {
+        match l.kind {
+            Kind::Proc(..) => {
+                outer = Some(BlockKind::Procedure);
                 stack.clear();
             }
-            continue;
-        };
-        // Tipul de după SFÎRȘITUL (END REPEAT) nu deschide alt bloc.
-        if std::mem::take(&mut after_end) && end_kind(w).is_some() {
-            continue;
-        }
-        match keyword(w) {
-            Some(Kw::Repeat) => stack.push(BlockKind::Repeat),
-            Some(Kw::While) => stack.push(BlockKind::Cycle),
-            Some(Kw::Procedure) => {
+            Kind::Begin => {
+                outer = Some(BlockKind::Main);
                 stack.clear();
-                stack.push(BlockKind::Procedure);
             }
-            Some(Kw::End) => {
-                stack.pop();
-                after_end = true;
+            Kind::EndProc | Kind::End => {
+                outer = None;
+                stack.clear();
+            }
+            Kind::Repeat(_) | Kind::While(_) => stack.push(BlockKind::Cycle),
+            Kind::If(_) => stack.push(BlockKind::Condition),
+            Kind::EndCycle => {
+                if let Some(p) = stack.iter().rposition(|b| *b == BlockKind::Cycle) {
+                    stack.remove(p);
+                }
+            }
+            Kind::EndIf => {
+                if let Some(p) = stack.iter().rposition(|b| *b == BlockKind::Condition) {
+                    stack.remove(p);
+                }
             }
             _ => {}
         }
     }
-    stack.last().copied()
+    stack.last().copied().or(outer)
 }
 
-// ------------------------------------------------------------ Formatare ----
-
-#[derive(Clone, Copy)]
-enum Frame {
-    /// REPETĂ, CÎT sau PROCEDURA, până la SFÎRȘITUL.
-    Block,
-    /// Comanda de după DACĂ (`then`) sau ALTFEL; `started` după primul ei cuvânt.
-    Branch { then: bool, started: bool },
-    /// DACĂ și-a terminat comanda; poate urma ALTFEL.
-    AwaitElse,
-}
-
-/// Urmărește blocurile deschise pentru a afla indentarea fiecărui rând.
-#[derive(Default)]
-struct Indenter {
-    stack: Vec<Frame>,
-    /// După DACĂ / CÎT urmează condiția (cu NU în față).
-    expect_cond: bool,
-    /// După SFÎRȘITUL poate urma tipul blocului.
-    after_end: bool,
-}
-
-impl Indenter {
-    fn depth(&self) -> usize {
-        self.stack
-            .iter()
-            .filter(|f| !matches!(f, Frame::AwaitElse))
-            .count()
-    }
-
-    fn start_command(&mut self) {
-        if let Some(Frame::Branch { started, .. }) = self.stack.last_mut() {
-            *started = true;
-        }
-    }
-
-    /// O comandă s-a terminat: închide ramurile DACĂ / ALTFEL din care făcea parte.
-    fn complete(&mut self) {
-        while let Some(Frame::Branch {
-            then,
-            started: true,
-        }) = self.stack.last().copied()
-        {
-            self.stack.pop();
-            if then {
-                self.stack.push(Frame::AwaitElse);
-                return;
-            }
-        }
-    }
-
-    /// Prelucrează un cuvânt; întoarce indentarea rândului dacă el începe rândul.
-    fn token(&mut self, tok: &Tok) -> usize {
-        let kw = match tok {
-            Tok::Word(w) => keyword(w),
-            _ => None,
-        };
-        if std::mem::take(&mut self.after_end) {
-            self.complete();
-            if let Tok::Word(w) = tok
-                && end_kind(w).is_some()
-            {
-                return self.depth();
-            }
-        }
-        if kw != Some(Kw::Else) && matches!(self.stack.last(), Some(Frame::AwaitElse)) {
-            self.stack.pop();
-            self.complete();
-        }
-        if std::mem::take(&mut self.expect_cond) {
-            match (tok, kw) {
-                (_, Some(Kw::Not)) => {
-                    self.expect_cond = true;
-                    return self.depth();
-                }
-                (Tok::Word(_), Some(Kw::Border | Kw::Line) | None) => return self.depth(),
-                _ => {}
-            }
-        }
-        let depth = self.depth();
-        match (tok, kw) {
-            (Tok::Open | Tok::Close, _) => {
-                self.stack.clear();
-                0
-            }
-            (_, Some(Kw::Procedure)) => {
-                self.stack.clear();
-                self.stack.push(Frame::Block);
-                0
-            }
-            (_, Some(Kw::End)) => {
-                while let Some(f) = self.stack.pop() {
-                    if matches!(f, Frame::Block) {
-                        break;
-                    }
-                }
-                self.after_end = true;
-                self.depth()
-            }
-            (_, Some(Kw::Repeat | Kw::While)) => {
-                self.start_command();
-                self.stack.push(Frame::Block);
-                self.expect_cond = kw == Some(Kw::While);
-                depth
-            }
-            (_, Some(Kw::If)) => {
-                self.start_command();
-                self.stack.push(Frame::Branch {
-                    then: true,
-                    started: false,
-                });
-                self.expect_cond = true;
-                depth
-            }
-            (_, Some(Kw::Else)) => {
-                if matches!(self.stack.last(), Some(Frame::AwaitElse)) {
-                    self.stack.pop();
-                    self.stack.push(Frame::Branch {
-                        then: false,
-                        started: false,
-                    });
-                }
-                depth
-            }
-            // Numele procedurii de după EXECUTĂ încheie comanda.
-            (_, Some(Kw::Execute)) => {
-                self.start_command();
-                depth
-            }
-            (Tok::Word(_), Some(Kw::Step | Kw::Jump | Kw::Rotate) | None) => {
-                self.start_command();
-                self.complete();
-                depth
-            }
-            _ => depth,
-        }
-    }
-}
-
-/// Reindentează programul: câte 4 spații pentru fiecare REPETĂ, CÎT, PROCEDURA
-/// deschise și pentru comanda de pe rândul de după DACĂ / ALTFEL. Restul
-/// textului (cuvintele, rândurile goale, comentariile) rămâne neschimbat.
-pub fn format(src: &str) -> String {
-    let mut tokens = lex(src, &mut Vec::new()).into_iter().peekable();
-    let comments: Vec<Range<usize>> = highlight(src)
-        .into_iter()
-        .filter(|(r, class)| *class == TokenClass::Comment && src[r.clone()].starts_with('*'))
-        .map(|(r, _)| r)
-        .collect();
-    let mut ind = Indenter::default();
-    let mut out = String::with_capacity(src.len());
-    let mut start = 0;
-    for (n, line) in src.split('\n').enumerate() {
-        if n > 0 {
-            out.push('\n');
-        }
-        let in_comment = comments.iter().any(|r| r.start < start && start < r.end);
-        let mut indent = None;
-        while let Some(t) = tokens.next_if(|t| t.line == n + 1) {
-            let d = ind.token(&t.tok);
-            indent.get_or_insert(d);
-        }
-        let text = line.trim();
-        if in_comment {
-            out.push_str(line);
-        } else if !text.is_empty() {
-            let depth = indent.unwrap_or_else(|| ind.depth());
-            out.extend(std::iter::repeat_n("    ", depth));
-            out.push_str(text);
-        }
-        start += line.len() + 1;
-    }
-    out
-}
-
-/// Formatarea completă (butonul „Formatează”): pune pe rânduri separate
-/// comanda de după DACĂ, ALTFEL și comanda de după ALTFEL, apoi reindentează.
+/// Reindentează programul: corpul procedurilor și al ciclurilor / condițiilor
+/// cu câte 4 spații; ATUNCI și ALTFEL stau la nivelul condiției. Textul
+/// rândurilor rămâne neschimbat (fără spațiile de la capete).
 pub fn format_program(src: &str) -> String {
-    let toks = lex(src, &mut Vec::new());
-    let kw_at = |i: usize| match toks.get(i).map(|t| &t.tok) {
-        Some(Tok::Word(w)) => keyword(w),
-        _ => None,
-    };
-    // Pozițiile (octeți) unde începe un rând nou.
-    let mut breaks = Vec::new();
-    let mut break_before = |i: usize| {
-        if let Some(t) = toks.get(i)
-            && i > 0
-            && toks[i - 1].line == t.line
-        {
-            breaks.push(t.span.start);
-        }
-    };
-    for i in 0..toks.len() {
-        match kw_at(i) {
-            Some(Kw::If) => {
-                let mut j = i + 1;
-                while kw_at(j) == Some(Kw::Not) {
-                    j += 1;
-                }
-                if matches!(toks.get(j).map(|t| &t.tok), Some(Tok::Word(_)))
-                    && matches!(kw_at(j), Some(Kw::Border | Kw::Line) | None)
-                {
-                    j += 1;
-                }
-                if kw_at(j) == Some(Kw::Then) {
-                    j += 1;
-                }
-                break_before(j);
+    let mut out = Vec::new();
+    let mut base = 0usize;
+    let mut stack: Vec<BlockKind> = Vec::new();
+    for (raw, l) in src.split('\n').zip(lines(src)) {
+        let text = raw.trim();
+        let depth = match l.kind {
+            Kind::Proc(..) | Kind::Begin => {
+                stack.clear();
+                base = 0;
+                0
             }
-            Some(Kw::Else) => {
-                break_before(i);
-                break_before(i + 1);
+            Kind::EndProc | Kind::End => {
+                stack.clear();
+                base = 0;
+                0
             }
+            Kind::EndCycle | Kind::EndIf => {
+                let want = if l.kind == Kind::EndCycle {
+                    BlockKind::Cycle
+                } else {
+                    BlockKind::Condition
+                };
+                if let Some(p) = stack.iter().rposition(|b| *b == want) {
+                    stack.remove(p);
+                }
+                base + stack.len()
+            }
+            Kind::Then | Kind::Else => (base + stack.len()).saturating_sub(1),
+            _ => base + stack.len(),
+        };
+        match l.kind {
+            Kind::Proc(..) => base = 1,
+            Kind::Repeat(_) | Kind::While(_) => stack.push(BlockKind::Cycle),
+            Kind::If(_) => stack.push(BlockKind::Condition),
             _ => {}
         }
+        if text.is_empty() {
+            out.push(String::new());
+        } else {
+            out.push(format!("{}{}", "    ".repeat(depth), text));
+        }
     }
-    let mut out = String::with_capacity(src.len() + breaks.len() * 8);
-    let mut last = 0;
-    for b in breaks {
-        out.push_str(&src[last..b]);
-        out.push('\n');
-        last = b;
-    }
-    out.push_str(&src[last..]);
-    format(&out)
+    out.join("\n")
+}
+
+/// Reindentarea din timpul scrierii (aceeași regulă ca `format_program`).
+pub fn format(src: &str) -> String {
+    format_program(src)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::check::WarningKind;
+    use crate::rbc;
 
-    #[test]
-    fn diacritics_and_case() {
-        assert_eq!(normalize("Repetă"), "REPETA");
-        assert_eq!(normalize("sfîrșitul"), "SFIRSITUL");
-        assert_eq!(normalize("Cât"), "CAT");
-        assert_eq!(normalize("шаг"), "ШАГ");
+    fn example(name: &str) -> String {
+        let (_, b) = crate::EXAMPLES
+            .iter()
+            .find(|(n, _)| *n == name)
+            .unwrap_or_else(|| panic!("{name}"));
+        rbc::read(b)
+    }
+
+    fn kinds(src: &str) -> Vec<ErrorKind> {
+        analyze(src).errors.into_iter().map(|e| e.kind).collect()
+    }
+
+    fn main(body: &str) -> String {
+        format!("НАЧАЛО АЛГОРИТМА\n{body}\nКОНЕЦ АЛГОРИТМА")
     }
 
     #[test]
-    fn simple_program() {
-        let p = compile("[\npas\nsalt\nrotire\n]").unwrap();
+    fn all_examples_compile_without_errors() {
+        for (n, b) in crate::EXAMPLES {
+            let a = analyze(&rbc::read(b));
+            assert!(a.errors.is_empty(), "{n}: {:?}", a.errors);
+            assert!(a.program.is_some(), "{n}");
+        }
+    }
+
+    #[test]
+    fn zigzag2_warns_cycle_closed_inside_condition() {
+        let a = analyze(&example("Zigzag 2"));
+        assert!(
+            a.warnings
+                .iter()
+                .any(|w| w.kind == WarningKind::CycleClosedInsideCondition),
+            "{:?}",
+            a.warnings
+        );
+    }
+
+    #[test]
+    fn three_languages_same_program() {
+        let ro = "INCEPUT DE ALGORITM\nCICLU. EXECUTA 4 ORI\nPAS\nROTIRE 90\nSFIRSIT CICLU\nSFIRSIT DE ALGORITM";
+        let ru = "НАЧАЛО АЛГОРИТМА\nЦИКЛ. ВЫПОЛНИТЬ 4 РАЗ\nШАГ\nПОВОРОТ 90\nКОНЕЦ ЦИКЛА\nКОНЕЦ АЛГОРИТМА";
+        let en = "ALGORITHM BEGIN\nCYCLE. EXECUTE 4 TIMES\nSTEP\nROTATE 90\nEND OF CYCLE\nALGORITHM END";
+        let code = compile(ro).unwrap().code;
+        assert_eq!(code, compile(ru).unwrap().code);
+        assert_eq!(code, compile(en).unwrap().code);
+    }
+
+    #[test]
+    fn diacritics_case_and_spacing() {
+        let src = "Început de algoritm\nciclu.executa  2 ori\n\tpas\nsfîrșit ciclu\nCICLU . EXECUTĂ PÎNĂ CÎND NU E MARGINE\nPAS\nSFÂRȘIT CICLU\nSfîrșit de algoritm";
+        assert!(compile(src).is_ok(), "{:?}", analyze(src).errors);
+    }
+
+    #[test]
+    fn procedure_names_case_insensitive() {
+        let src = "ПРОЦЕДУРА п9994\nПОВОРОТ 45\nКОНЕЦ ПРОЦЕДУРЫ\nНАЧАЛО АЛГОРИТМА\nВЫПОЛНИТЬ П9994\nКОНЕЦ АЛГОРИТМА";
+        assert!(compile(src).is_ok(), "{:?}", analyze(src).errors);
+        assert_eq!(procedure_names(src), vec!["п9994".to_string()]);
+    }
+
+    #[test]
+    fn colors_all_languages_and_typos() {
+        for c in [
+            "ЦВЕТ=ЖЕЛТЫЙ",
+            "ЦВЕТ=ТЕМНО-ЗЕЛЕНЫЙ",
+            "CULOARE=GALBEN",
+            "culoare=verde intunecat",
+            "COLOR=YELLOW",
+            "CULOARE = TUROCOAZ",
+            "CULOARE=TURCOAZ",
+            "CULOARE=LBASTRU-DESCHIS",
+            "CULOARE=ALBASTRU-DESCHIS",
+            "CULOARE=ROȘU",
+            "ЦВЕТ+",
+            "COLOR-",
+            "CULOARE +",
+        ] {
+            let src = main(c);
+            assert!(compile(&src).is_ok(), "{c}: {:?}", analyze(&src).errors);
+        }
+        assert_eq!(
+            compile(&main("CULOARE=GALBEN")).unwrap().code,
+            compile(&main("ЦВЕТ=ЖЕЛТЫЙ")).unwrap().code
+        );
+        assert_eq!(
+            kinds(&main("ЦВЕТ=ЗЕЛЕНОВАТЫЙ")),
+            vec![ErrorKind::UnknownColor("ЗЕЛЕНОВАТЫЙ".into())]
+        );
+    }
+
+    #[test]
+    fn simple_commands_compile_to_actions() {
+        let p = compile(&main("ШАГ\nПРЫЖОК\nПОВОРОТ 45\nПОВОРОТ 90\nЦВЕТ=КРАСНЫЙ\nЦВЕТ+\nЦВЕТ-\nУНИЧТОЖИТЬ\nВОССТАНОВИТЬ")).unwrap();
+        let acts: Vec<Action> = p
+            .code
+            .iter()
+            .filter_map(|i| match i {
+                Instr::Act(a) => Some(*a),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            acts,
+            vec![
+                Action::Step,
+                Action::Jump,
+                Action::Rotate45,
+                Action::Rotate90,
+                Action::SetColor(Color::Red),
+                Action::ColorUp,
+                Action::ColorDown,
+                Action::Destroy,
+                Action::Rebuild
+            ]
+        );
+        assert_eq!(p.code.last(), Some(&Instr::Halt));
+    }
+
+    #[test]
+    fn original_structure_errors() {
+        assert_eq!(kinds("ШАГ"), vec![ErrorKind::CommandBeforeBegin, ErrorKind::MissingBegin]);
+        assert_eq!(
+            kinds("НАЧАЛО АЛГОРИТМА\nНАЧАЛО АЛГОРИТМА\nКОНЕЦ АЛГОРИТМА"),
+            vec![ErrorKind::DuplicateBegin]
+        );
+        assert_eq!(kinds(&format!("{}\nШАГ", main("ШАГ"))), vec![ErrorKind::TextAfterEnd]);
+        assert_eq!(kinds("НАЧАЛО АЛГОРИТМА\nШАГ"), vec![ErrorKind::MissingEnd]);
+        assert_eq!(kinds(&main("ЦИКЛ. ВЫПОЛНИТЬ 0 РАЗ\nШАГ\nКОНЕЦ ЦИКЛА")), vec![ErrorKind::BadCount]);
+        assert_eq!(kinds(&main("ЦИКЛ. ВЫПОЛНИТЬ РАЗ\nШАГ\nКОНЕЦ ЦИКЛА")), vec![ErrorKind::BadCount]);
+        assert_eq!(kinds(&main("ПОВОРОТ 30")), vec![ErrorKind::BadAngle]);
+        assert_eq!(kinds(&main("КОНЕЦ ЦИКЛА")), vec![ErrorKind::StrayEndCycle]);
+        assert_eq!(kinds(&main("ИНАЧЕ")), vec![ErrorKind::StrayElse]);
+        assert_eq!(kinds(&main("КОНЕЦ УСЛОВИЯ")), vec![ErrorKind::StrayEndCondition]);
+        assert_eq!(kinds(&main("ЦИКЛ. ВЫПОЛНИТЬ 2 РАЗ\nШАГ")), vec![ErrorKind::UnclosedCycle]);
+        assert_eq!(kinds(&main("УСЛОВИЕ. ЕСЛИ КРАЙ\nШАГ")), vec![ErrorKind::UnclosedCondition]);
+        assert_eq!(kinds(&main("УСЛОВИЕ. ЕСЛИ ЗАБОР\nКОНЕЦ УСЛОВИЯ")), vec![ErrorKind::UnknownCondition("ЗАБОР".into())]);
+        assert_eq!(kinds(&main("ЦИКЛ. ВЫПОЛНЯТЬ ПОКА\nКОНЕЦ ЦИКЛА")), vec![ErrorKind::ExpectedCondition]);
+        assert_eq!(kinds(&main("ВЫПОЛНИТЬ ФИГУРА")), vec![ErrorKind::UnknownProcedure("ФИГУРА".into())]);
+        assert_eq!(
+            kinds("ПРОЦЕДУРА А\nШАГ\nНАЧАЛО АЛГОРИТМА\nВЫПОЛНИТЬ А\nКОНЕЦ АЛГОРИТМА"),
+            vec![ErrorKind::ProcedureWithoutEnd]
+        );
+        assert_eq!(kinds(&format!("КОНЕЦ ПРОЦЕДУРЫ\n{}", main("ШАГ"))), vec![ErrorKind::StrayEndProcedure]);
+        assert_eq!(kinds(&main("ШАГ\nКОНЕЦ ПРОЦЕДУРЫ")), vec![ErrorKind::EndProcedureInMain]);
+        assert_eq!(kinds(&format!("ПРОЦЕДУРА 9А\nКОНЕЦ ПРОЦЕДУРЫ\n{}", main("ШАГ"))), vec![ErrorKind::BadProcedureName]);
+        assert_eq!(
+            kinds(&format!("ПРОЦЕДУРА А\nШАГ\nКОНЕЦ ПРОЦЕДУРЫ\nПРОЦЕДУРА а\nШАГ\nКОНЕЦ ПРОЦЕДУРЫ\n{}", main("ВЫПОЛНИТЬ А"))),
+            vec![ErrorKind::DuplicateProcedure("а".into())]
+        );
+    }
+
+    #[test]
+    fn errors_have_lines_and_spans() {
+        let src = "НАЧАЛО АЛГОРИТМА\n  СЛАТ\nКОНЕЦ АЛГОРИТМА";
+        let e = &analyze(src).errors[0];
+        assert_eq!(e.line, 2);
+        assert_eq!(&src[e.span.clone()], "СЛАТ");
+    }
+
+    #[test]
+    fn misspelled_command_gets_hint() {
+        let a = analyze(&main("SLAT"));
+        assert_eq!(a.errors[0].kind, ErrorKind::UnknownCommand("SLAT".into()));
+        assert_eq!(a.errors[0].hint.as_deref(), Some("SALT"));
+        let a = analyze(&main("ПРЫЖК"));
+        assert_eq!(a.errors[0].hint.as_deref(), Some("ПРЫЖОК"));
+        let a = analyze("ПРОЦЕДУРА ФИГУРА\nШАГ\nКОНЕЦ ПРОЦЕДУРЫ\nНАЧАЛО АЛГОРИТМА\nВЫПОЛНИТЬ ФИГРА\nКОНЕЦ АЛГОРИТМА");
+        assert_eq!(a.errors[0].hint.as_deref(), Some("ФИГУРА"));
+    }
+
+    #[test]
+    fn warnings() {
+        let w = |src: &str| -> Vec<WarningKind> {
+            analyze(src).warnings.into_iter().map(|w| w.kind).collect()
+        };
+        assert_eq!(w(&main("")), vec![WarningKind::EmptyProgram]);
+        assert_eq!(
+            w(&main("ЦИКЛ. ВЫПОЛНЯТЬ ПОКА НЕ ЛИНИЯ\nПОВОРОТ 90\nКОНЕЦ ЦИКЛА")),
+            vec![WarningKind::LoopWithoutMovement]
+        );
+        assert_eq!(
+            w(&format!("ПРОЦЕДУРА А\nШАГ\nКОНЕЦ ПРОЦЕДУРЫ\n{}", main("ШАГ"))),
+            vec![WarningKind::UnusedProcedure("А".into())]
+        );
+        assert_eq!(
+            w(&format!("ПРОЦЕДУРА А\nШАГ\nВЫПОЛНИТЬ А\nКОНЕЦ ПРОЦЕДУРЫ\n{}", main("ВЫПОЛНИТЬ А"))),
+            vec![WarningKind::EndlessRecursion("А".into())]
+        );
+    }
+
+    #[test]
+    fn counted_loop_and_condition_code() {
+        // CICLU de 2 ori cu un PAS: PushCount, CountDown, Act, Jump, Halt.
+        let p = compile(&main("ЦИКЛ. ВЫПОЛНИТЬ 2 РАЗ\nШАГ\nКОНЕЦ ЦИКЛА")).unwrap();
         assert_eq!(
             p.code,
             vec![
+                Instr::PushCount(2),
+                Instr::CountDown(4),
                 Instr::Act(Action::Step),
-                Instr::Act(Action::Jump),
-                Instr::Act(Action::Rotate),
+                Instr::Jump(1),
                 Instr::Halt
             ]
         );
-        assert_eq!(&p.lines[..3], &[2, 3, 4]);
+        assert_eq!(p.lines, vec![2, 2, 3, 4, 5]);
+        let not_border = Cond { negated: true, kind: CondKind::Border };
+        let p = compile(&main("УСЛОВИЕ. ЕСЛИ НЕ КРАЙ\nТОГДА\nШАГ\nИНАЧЕ\nПРЫЖОК\nКОНЕЦ УСЛОВИЯ")).unwrap();
+        assert_eq!(
+            p.code,
+            vec![
+                Instr::JumpUnless(not_border, 3),
+                Instr::Act(Action::Step),
+                Instr::Jump(4),
+                Instr::Act(Action::Jump),
+                Instr::Halt
+            ]
+        );
     }
 
     #[test]
-    fn errors_have_lines() {
-        let e = compile("[\npas\nzbor\n]").unwrap_err();
-        assert_eq!(e.line, 3);
-        assert_eq!(e.kind, ErrorKind::UnknownWord("zbor".into()));
+    fn then_on_same_line() {
+        assert!(compile(&main("CONDITIA. DACA NU E MARGINE ATUNCI\nPAS\nSFIRSIT DACA")).is_ok());
+        assert!(compile(&main("DACA MARGINE\nROTIRE 90\nSFIRSIT DACA")).is_ok());
+    }
 
-        let e = compile("[\nexecuta X\n]").unwrap_err();
-        assert_eq!(e.kind, ErrorKind::UnknownProcedure("X".into()));
+    #[test]
+    fn format_keeps_zigzag2_running() {
+        let t = example("Zigzag 2");
+        let f = format_program(&t);
+        assert_eq!(compile(&f).unwrap().code, compile(&t).unwrap().code);
+        assert!(f.lines().any(|l| l == "    ЦИКЛ. ВЫПОЛНЯТЬ ПОКА НЕ КРАЙ"), "{f}");
+    }
 
-        let e = compile("[\nrepeta 3 ori\npas\nsfirsitul ciclului\n]").unwrap_err();
-        assert_eq!(
-            e.kind,
-            ErrorKind::WrongEnd {
-                expected: BlockKind::Repeat
+    #[test]
+    fn format_indents_blocks() {
+        let src = "ПРОЦЕДУРА А\nШАГ\nКОНЕЦ ПРОЦЕДУРЫ\nНАЧАЛО АЛГОРИТМА\nЦИКЛ. ВЫПОЛНИТЬ 2 РАЗ\n  УСЛОВИЕ. ЕСЛИ КРАЙ\nТОГДА\nПОВОРОТ 90\nИНАЧЕ\nШАГ\nКОНЕЦ УСЛОВИЯ\nКОНЕЦ ЦИКЛА\nКОНЕЦ АЛГОРИТМА";
+        let want = "ПРОЦЕДУРА А\n    ШАГ\nКОНЕЦ ПРОЦЕДУРЫ\nНАЧАЛО АЛГОРИТМА\nЦИКЛ. ВЫПОЛНИТЬ 2 РАЗ\n    УСЛОВИЕ. ЕСЛИ КРАЙ\n    ТОГДА\n        ПОВОРОТ 90\n    ИНАЧЕ\n        ШАГ\n    КОНЕЦ УСЛОВИЯ\nКОНЕЦ ЦИКЛА\nКОНЕЦ АЛГОРИТМА";
+        assert_eq!(format_program(src), want);
+    }
+
+    #[test]
+    fn line_class_matches_examples() {
+        assert_eq!(line_class("ЦИКЛ. ВЫПОЛНИТЬ 8 РАЗ"), LineClass::Cycle);
+        assert_eq!(line_class("* Программа"), LineClass::Comment);
+        assert_eq!(line_class("НАЧАЛО АЛГОРИТМА"), LineClass::Begin);
+        assert_eq!(line_class("  ШАГ"), LineClass::Simple);
+        assert_eq!(line_class("ЦВЕТ=ЖЕЛТЫЙ"), LineClass::Color);
+        assert_eq!(line_class("УНИЧТОЖИТЬ"), LineClass::Special);
+        assert_eq!(line_class("ТОГДА"), LineClass::Condition);
+        assert_eq!(line_class("ВЫПОЛНИТЬ П9994"), LineClass::Procedure);
+        assert_eq!(line_class("бла"), LineClass::Unknown);
+    }
+
+    #[test]
+    fn open_block_is_innermost() {
+        assert_eq!(open_block("НАЧАЛО АЛГОРИТМА\nЦИКЛ. ВЫПОЛНИТЬ 2 РАЗ\nУСЛОВИЕ. ЕСЛИ КРАЙ"), Some(BlockKind::Condition));
+        assert_eq!(open_block("НАЧАЛО АЛГОРИТМА\nЦИКЛ. ВЫПОЛНИТЬ 2 РАЗ"), Some(BlockKind::Cycle));
+        assert_eq!(open_block("ПРОЦЕДУРА А\nШАГ"), Some(BlockKind::Procedure));
+        assert_eq!(open_block("НАЧАЛО АЛГОРИТМА\nШАГ"), Some(BlockKind::Main));
+        assert_eq!(open_block(&main("ШАГ")), None);
+    }
+
+    #[test]
+    fn highlight_classes() {
+        let src = "* x\nЦИКЛ. ВЫПОЛНИТЬ 8 РАЗ";
+        let h = highlight(src);
+        assert!(h.contains(&(0..3, TokenClass::Comment)));
+        assert!(h.iter().any(|(r, c)| &src[r.clone()] == "8" && *c == TokenClass::Number));
+    }
+
+    #[test]
+    fn keywords_tables_compile() {
+        for kw in [&RO, &RU, &EN] {
+            let lines = [
+                format!("{} P", kw.procedure),
+                kw.step.to_string(),
+                kw.end_procedure.to_string(),
+                kw.begin.to_string(),
+                format!("{} 2 {}", kw.repeat, kw.times),
+                kw.jump.to_string(),
+                kw.end_cycle.to_string(),
+                format!("{} {}", kw.while_, kw.not_border),
+                kw.step.to_string(),
+                kw.end_cycle.to_string(),
+                format!("{} {}", kw.if_, kw.line),
+                kw.then.to_string(),
+                kw.rotate90.to_string(),
+                kw.else_.to_string(),
+                format!("{} P", kw.execute),
+                kw.end_if.to_string(),
+                format!("{} {}", kw.if_, kw.not_line),
+                kw.rotate45.to_string(),
+                kw.end_if.to_string(),
+                format!("{}={}", kw.color, kw.colors[9]),
+                format!("{}+", kw.color),
+                kw.destroy.to_string(),
+                kw.rebuild.to_string(),
+                format!("{} {}", kw.if_, kw.border),
+                kw.jump.to_string(),
+                kw.end_if.to_string(),
+                kw.end.to_string(),
+            ];
+            let src = lines.join("\n");
+            let a = analyze(&src);
+            assert!(a.errors.is_empty(), "{src}\n{:?}", a.errors);
+            for c in kw.colors {
+                assert!(compile(&main(&format!("{}={c}", kw.color))).is_ok(), "{c}");
             }
-        );
-
-        let e = compile("[\nrepeta 3 ori\npas\n]").unwrap_err();
-        assert_eq!(
-            (e.line, e.kind),
-            (2, ErrorKind::MissingEnd(BlockKind::Repeat))
-        );
-
-        let e = compile("[\n* neinchis\npas\n]").unwrap_err();
-        assert_eq!((e.line, e.kind), (2, ErrorKind::UnclosedComment));
-    }
-
-    #[test]
-    fn without_brackets() {
-        assert!(compile("pas pas rotire").is_ok());
-    }
-
-    #[test]
-    fn completion_context() {
-        let src = "PROCEDURA Patrat\nPAS\nSFÎRȘITUL\nprocedura Linie\nREPEAT 2\nCIT NU E_MARGINE\nPAS\nEND WHILE\n";
-        assert_eq!(procedure_names(src), vec!["Patrat", "Linie"]);
-        assert_eq!(open_block(src), Some(BlockKind::Repeat));
-        assert_eq!(open_block("[\nREPETĂ 2 ORI\nPAS\nEND REPEAT\n"), None);
-        assert_eq!(open_block("PROCEDURA P\n"), Some(BlockKind::Procedure));
-    }
-
-    #[test]
-    fn format_nested_blocks() {
-        let src = "// Spirala\n[\ncit nu e_linie\n  cit nu e_linie\npas  \nsfirsitul ciclului\n\trotire\nsfirsitul ciclului\n]\n";
-        assert_eq!(
-            format(src),
-            "// Spirala\n[\ncit nu e_linie\n    cit nu e_linie\n        pas\n    sfirsitul ciclului\n    rotire\nsfirsitul ciclului\n]\n"
-        );
-    }
-
-    #[test]
-    fn format_if_else() {
-        let src = "PROCEDURA P\nDACĂ NU E_MARGINE\nREPETĂ 2 ORI\nPAS\nSFÎRȘITUL REPETĂRII\nALTFEL\nROTIRE\nSALT\nDACĂ E_MARGINE ROTIRE ALTFEL PAS\nDACĂ E_LINIE ATUNCI EXECUTĂ Q\nALTFEL\nDACĂ E_MARGINE\nSALT\nPAS\nSFÎRȘITUL PROCEDURII\n";
-        assert_eq!(
-            format(src),
-            "PROCEDURA P\n    DACĂ NU E_MARGINE\n        REPETĂ 2 ORI\n            PAS\n        SFÎRȘITUL REPETĂRII\n    ALTFEL\n        ROTIRE\n    SALT\n    DACĂ E_MARGINE ROTIRE ALTFEL PAS\n    DACĂ E_LINIE ATUNCI EXECUTĂ Q\n    ALTFEL\n        DACĂ E_MARGINE\n            SALT\n    PAS\nSFÎRȘITUL PROCEDURII\n"
-        );
-    }
-
-    #[test]
-    fn format_english_end_and_comments() {
-        // REPEAT după END este tipul blocului, nu o comandă nouă.
-        let src = "[\nREPEAT 2 TIMES\n* comentariu\n   pe două rânduri *\nSTEP\nEND REPEAT\nSTEP // gata\n]";
-        assert_eq!(
-            format(src),
-            "[\nREPEAT 2 TIMES\n    * comentariu\n   pe două rânduri *\n    STEP\nEND REPEAT\nSTEP // gata\n]"
-        );
-    }
-
-    #[test]
-    fn format_program_splits_if_else() {
-        let src = "[\nDACĂ E_MARGINE ROTIRE ALTFEL PAS\ndaca nu e_linie atunci salt // gata\nDACĂ E_MARGINE DACĂ E_LINIE PAS ALTFEL ROTIRE\n]\n";
-        assert_eq!(
-            format_program(src),
-            "[\nDACĂ E_MARGINE\n    ROTIRE\nALTFEL\n    PAS\ndaca nu e_linie atunci\n    salt // gata\nDACĂ E_MARGINE\n    DACĂ E_LINIE\n        PAS\n    ALTFEL\n        ROTIRE\n]\n"
-        );
-        let (a, b) = (
-            compile(src).unwrap(),
-            compile(&format_program(src)).unwrap(),
-        );
-        assert_eq!(a.code, b.code);
-    }
-
-    #[test]
-    fn format_keeps_examples_working() {
-        for (name, src) in crate::app::EXAMPLES {
-            let out = format(src);
-            assert_eq!(format(&out), out, "{name}");
-            assert_eq!(out.lines().count(), src.lines().count(), "{name}");
-            let (a, b) = (compile(src).unwrap(), compile(&out).unwrap());
-            assert_eq!(
-                (&a.code, a.lines, a.entry),
-                (&b.code, b.lines, b.entry),
-                "{name}"
-            );
-            let full = format_program(src);
-            assert_eq!(full, *src, "exemplul {name} nu este formatat");
-            assert_eq!(compile(&full).unwrap().code, a.code, "{name}");
         }
     }
 }
