@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Arhiva pentru Linux x86_64: dist/release/robocert-<versiune>-linux-x86_64.tar.gz
+set -euo pipefail
+. "$(dirname "$0")/../env.sh"
+cd "$ROOT"
+
+cargo build --release --locked
+
+name=$APP-$VERSION-linux-x86_64
+stage=$ROOT/dist/stage/$name
+rm -rf "$stage" "$OUT/$name.tar.gz"
+mkdir -p "$stage/exemple" "$OUT"
+install -m 755 target/release/robocert "$stage/robocert"
+cp examples/*.rbc "$stage/exemple/"
+cp README.md "$stage/"
+copy_docs "$stage" txt
+tar -C "$ROOT/dist/stage" -czf "$OUT/$name.tar.gz" "$name"
+echo "Gata: $OUT/$name.tar.gz"
