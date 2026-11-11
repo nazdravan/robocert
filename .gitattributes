@@ -1,0 +1,3 @@
+# Fișierele .rbc sunt RTF în cp1251, exact ca în Robocert 1.10: git nu le atinge.
+*.rbc -text
+*.cng text eol=lf

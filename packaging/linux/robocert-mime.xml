@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Tipul fișierelor .rbc, ca dublu-click pe ele să deschidă Robocert. -->
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-robocert">
+    <comment>Robocert program</comment>
+    <comment xml:lang="ro">Program Robocert</comment>
+    <comment xml:lang="ru">Программа «Кенгуру»</comment>
+    <sub-class-of type="text/plain"/>
+    <glob pattern="*.rbc"/>
+    <icon name="robocert"/>
+  </mime-type>
+</mime-info>
