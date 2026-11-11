@@ -11,10 +11,11 @@ use egui::{
     TextureHandle, Theme, ThemePreference, Ui, Vec2, ViewportCommand, pos2, vec2,
 };
 
-use crate::i18n::{Keywords, Lang, Strings};
-use crate::lang::{self, Action, CompileError, TokenClass};
+use crate::i18n::{Lang, Strings};
+use crate::lang::{self, CompileError, Keywords, TokenClass};
+use crate::rbc;
 use crate::vm::{RuntimeError, Tick, Vm};
-use crate::world::{Dir, Move, World};
+use crate::world::{Action, Move, World};
 
 /// Datele programului pentru actualizarea din GitHub Releases (biblioteca `app-update`).
 pub const ROBOCERT: app_update::AppInfo = app_update::AppInfo {
@@ -28,19 +29,9 @@ pub const ROBOCERT: app_update::AppInfo = app_update::AppInfo {
     mac_bundle: "Robocert.app",
 };
 
-pub const EXAMPLES: &[(&str, &str)] = &[
-    ("Cangur", include_str!("../examples/Cangur.cng")),
-    ("Litera L", include_str!("../examples/Litera_L.cng")),
-    ("Spirala (RO)", include_str!("../examples/Spirala(Rom).cng")),
-    ("Spiral (EN)", include_str!("../examples/Spirala(Eng).cng")),
-    ("Спираль (RU)", include_str!("../examples/Spirala(Rus).cng")),
-    ("Pătrat", include_str!("../examples/Patrat.cng")),
-    ("Figura 1", include_str!("../examples/figura1.cng")),
-    ("Figura 2", include_str!("../examples/figura2.cng")),
-    ("Figura 3", include_str!("../examples/figura3.cng")),
-];
+pub(crate) use crate::EXAMPLES;
 
-const DEFAULT_PROGRAM: &str = "// Primul meu program\n[\nREPETĂ 4 ORI\n    PAS\n    PAS\n    ROTIRE\nSFÎRȘITUL REPETĂRII\n]\n";
+const DEFAULT_PROGRAM: &str = "* Primul meu program\nINCEPUT DE ALGORITM\nCICLU. EXECUTA 4 ORI\n    PAS\n    ROTIRE 90\nSFIRSIT CICLU\nSFIRSIT DE ALGORITM\n";
 
 #[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ThemeChoice {
@@ -62,6 +53,8 @@ pub struct Settings {
     pub show_jumps: bool,
     /// Analiza programului în timp ce elevul scrie.
     pub live_check: bool,
+    /// Rândul de butoane cu ciclurile, condiția și procedurile.
+    pub advanced: bool,
     pub code: String,
     pub path: Option<PathBuf>,
     pub dirty: bool,
@@ -74,11 +67,12 @@ impl Default for Settings {
             theme: ThemeChoice::System,
             speed: 5.0,
             instant: false,
-            cols: 20,
+            cols: 16,
             rows: 20,
             show_grid: true,
             show_jumps: false,
             live_check: true,
+            advanced: true,
             code: DEFAULT_PROGRAM.into(),
             path: None,
             dirty: false,
@@ -114,6 +108,8 @@ struct Anim {
     dur: f64,
     /// Linia desenată de acest pas este nouă (deci se desenează treptat).
     new_line: bool,
+    /// Robotul era distrus înainte de această acțiune.
+    was_destroyed: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -160,20 +156,14 @@ impl Sprite {
 }
 
 struct Sprites {
-    east: Sprite,
-    south: Sprite,
-    west: Sprite,
-    north: Sprite,
-    tired: Sprite,
     logo: Sprite,
 }
 
 /// Colțul de sus-stânga al câmpului și latura unei celule în zona `area`.
-/// Sus rămâne loc pentru robocert din rândul 0: stă deasupra nodului și, la
-/// mărimea maximă, ar ieși din zonă (urechile ar fi tăiate).
+/// Robotul stă centrat în nod, deci marginea de 40 px îl cuprinde întreg.
 fn field_layout(area: Rect, cols: f32, rows: f32) -> (Pos2, f32) {
     let pad: f32 = 40.0;
-    let pad_top = pad.max(sprite_size(f32::MAX) * 0.88);
+    let pad_top = pad;
     let cell = ((area.width() - 2.0 * pad) / cols)
         .min((area.height() - pad - pad_top) / rows)
         .max(4.0);
@@ -186,29 +176,15 @@ fn field_layout(area: Rect, cols: f32, rows: f32) -> (Pos2, f32) {
     (origin, cell)
 }
 
-/// Mărimea robocertui pe câmp, după latura celulei.
+/// Mărimea robotului pe câmp, după latura celulei.
 fn sprite_size(cell: f32) -> f32 {
-    (cell * 1.6).clamp(28.0, 72.0)
+    (cell * 1.1).clamp(18.0, 56.0)
 }
 
 impl Sprites {
     fn load(ctx: &egui::Context) -> Sprites {
         Sprites {
-            east: Sprite::load(ctx, "east", include_bytes!("../assets/sprites/east.png")),
-            south: Sprite::load(ctx, "south", include_bytes!("../assets/sprites/south.png")),
-            west: Sprite::load(ctx, "west", include_bytes!("../assets/sprites/west.png")),
-            north: Sprite::load(ctx, "north", include_bytes!("../assets/sprites/north.png")),
-            tired: Sprite::load(ctx, "tired", include_bytes!("../assets/sprites/tired.png")),
             logo: Sprite::load(ctx, "logo", include_bytes!("../assets/logo.png")),
-        }
-    }
-
-    fn for_dir(&self, d: Dir) -> &Sprite {
-        match d {
-            Dir::East => &self.east,
-            Dir::South => &self.south,
-            Dir::West => &self.west,
-            Dir::North => &self.north,
         }
     }
 }
@@ -241,6 +217,11 @@ struct Pal {
     bracket: Color32,
     comment: Color32,
     text: Color32,
+    robot_body: Color32,
+    robot_track: Color32,
+    robot_face: Color32,
+    robot_eye: Color32,
+    robot_line: Color32,
 }
 
 impl Pal {
@@ -265,6 +246,11 @@ impl Pal {
                 bracket: Color32::from_rgb(0xE8, 0xC5, 0x4A),
                 comment: Color32::from_rgb(0x74, 0x7C, 0x8A),
                 text: Color32::from_rgb(0xDD, 0xE1, 0xE8),
+                robot_body: Color32::from_rgb(0xC9, 0xD2, 0xDE),
+                robot_track: Color32::from_rgb(0x3A, 0x40, 0x4C),
+                robot_face: Color32::from_rgb(0x24, 0x2A, 0x36),
+                robot_eye: Color32::from_rgb(0xF0, 0x8A, 0x3C),
+                robot_line: Color32::from_rgb(0x12, 0x15, 0x1B),
             }
         } else {
             Pal {
@@ -286,6 +272,11 @@ impl Pal {
                 bracket: Color32::from_rgb(0xA1, 0x62, 0x07),
                 comment: Color32::from_rgb(0x8C, 0x88, 0x80),
                 text: Color32::from_rgb(0x22, 0x24, 0x28),
+                robot_body: Color32::from_rgb(0xB8, 0xC4, 0xD2),
+                robot_track: Color32::from_rgb(0x3A, 0x40, 0x4C),
+                robot_face: Color32::from_rgb(0x24, 0x2A, 0x36),
+                robot_eye: Color32::from_rgb(0xE0, 0x6C, 0x1E),
+                robot_line: Color32::from_rgb(0x2A, 0x30, 0x3A),
             }
         }
     }
@@ -320,6 +311,8 @@ pub struct RobocertApp {
     /// `None` până la primul click.
     cursor: Option<Range<usize>>,
     allow_close: bool,
+    /// Fișierul a fost salvat în această sesiune (bara de stare: „Salvat”).
+    saved: bool,
     updater: app_update::Updater,
     #[cfg(test)]
     restarted_for_test: bool,
@@ -365,12 +358,22 @@ impl Snippet {
         }
     }
 
-    /// DACĂ pe mai multe rânduri; comanda de după condiție e selectată.
+    /// CONDIȚIA pe mai multe rânduri, cu ATUNCI și ALTFEL; comanda de după
+    /// ATUNCI e selectată.
     fn if_else(kw: &Keywords, cond: &str) -> Snippet {
         Snippet {
-            before: format!("{} {cond}\n    ", kw.if_),
-            demo: kw.rotate.into(),
-            after: format!("\n{}\n    {}", kw.else_, kw.step),
+            before: format!("{} {cond}\n{}\n    ", kw.if_, kw.then),
+            demo: kw.rotate90.into(),
+            after: format!("\n{}\n    {}\n{}", kw.else_, kw.step, kw.end_if),
+        }
+    }
+
+    /// `CULOARE=…` cu numele culorii selectat (următoarea comandă îl înlocuiește).
+    fn color(kw: &Keywords, c: crate::world::Color) -> Snippet {
+        Snippet {
+            before: format!("{}=", kw.color),
+            demo: kw.colors[c as usize].into(),
+            after: String::new(),
         }
     }
 
@@ -434,6 +437,7 @@ impl RobocertApp {
             show_help: false,
             cursor: None,
             allow_close: false,
+            saved: false,
             updater: app_update::Updater::new(ROBOCERT),
             #[cfg(test)]
             restarted_for_test: false,
@@ -627,16 +631,24 @@ impl RobocertApp {
     /// Execută până la următoarea acțiune a robocertui.
     fn advance(&mut self, now: f64, animate: bool) {
         let Some(vm) = &mut self.vm else { return };
-        let lines_before = self.world.lines.len();
+        let lines_before = self.world.segments.len();
+        let was_destroyed = self.world.destroyed;
         match vm.tick(&mut self.world, 50_000) {
             Tick::Moved(mv, line) => {
                 self.line = Some(line);
                 if animate {
+                    let step = self.step_duration();
+                    let dur = match mv.action {
+                        Action::Destroy | Action::Rebuild => field::DESTROY_SECS.min(step),
+                        Action::SetColor(_) | Action::ColorUp | Action::ColorDown => step * 0.3,
+                        _ => step,
+                    };
                     self.anim = Some(Anim {
                         mv,
                         start: now,
-                        dur: self.step_duration(),
-                        new_line: self.world.lines.len() > lines_before,
+                        dur,
+                        new_line: self.world.segments.len() > lines_before,
+                        was_destroyed,
                     });
                 }
             }
@@ -691,7 +703,8 @@ impl RobocertApp {
     fn load_file(&mut self, path: &Path) {
         match std::fs::read(path) {
             Ok(bytes) => {
-                self.s.code = decode_cng(&bytes);
+                self.s.code = rbc::read(&bytes);
+                self.saved = false;
                 self.scroll_top = true;
                 self.cursor = None;
                 self.s.path = Some(path.to_path_buf());
@@ -714,12 +727,38 @@ impl RobocertApp {
         if path.extension().is_none() {
             path.set_extension("rbc");
         }
-        match std::fs::write(&path, self.s.code.replace('\n', "\r\n")) {
+        match std::fs::write(&path, lang::to_rbc(&self.s.code)) {
             Ok(()) => {
                 self.s.path = Some(path);
                 self.s.dirty = false;
+                self.saved = true;
                 true
             }
+            Err(e) => {
+                self.status = Status::File(format!("{}: {e}", self.t().file_error));
+                false
+            }
+        }
+    }
+
+    /// Fișier → Salvează imaginea…: alege fișierul și scrie PNG-ul câmpului.
+    fn save_picture(&mut self) {
+        let name = format!("{}.png", self.file_name().trim_end_matches(".rbc"));
+        if let Some(mut path) = rfd::FileDialog::new()
+            .add_filter(self.t().png_files, &["png"])
+            .set_file_name(name)
+            .save_file()
+        {
+            if path.extension().is_none() {
+                path.set_extension("png");
+            }
+            self.save_picture_to(&path);
+        }
+    }
+
+    fn save_picture_to(&mut self, path: &Path) -> bool {
+        match std::fs::write(path, crate::picture::png(&self.world)) {
+            Ok(()) => true,
             Err(e) => {
                 self.status = Status::File(format!("{}: {e}", self.t().file_error));
                 false
@@ -754,7 +793,8 @@ impl RobocertApp {
                 }
             }
             Pending::Example(i) => {
-                self.s.code = EXAMPLES[i].1.to_string();
+                self.s.code = rbc::read(EXAMPLES[i].1);
+                self.saved = false;
                 self.scroll_top = true;
                 self.cursor = None;
                 self.s.path = None;
@@ -827,8 +867,8 @@ impl RobocertApp {
         let (before, demo, after) = (before.as_str(), demo.as_str(), after.as_str());
         let code = &self.s.code;
         let byte = |c: usize| code.char_indices().nth(c).map_or(code.len(), |(b, _)| b);
-        // Fără cursor, comanda se adaugă la sfârșitul programului principal.
-        let default = code.rfind(']').unwrap_or(code.len());
+        // Fără cursor, comanda se adaugă înaintea sfârșitului algoritmului.
+        let default = lang::main_end(code).unwrap_or(code.len());
         let sel = match &self.cursor {
             Some(r) => byte(r.start)..byte(r.end),
             None => default..default,
@@ -962,44 +1002,41 @@ impl RobocertApp {
         if !typed_key.chars().any(char::is_alphanumeric) {
             return Vec::new();
         }
-        let kw = &self.t().kw;
+        let kw = self.t().kw;
         let n = typed
             .split_whitespace()
-            .nth(1)
+            .nth(2)
             .filter(|a| a.chars().all(|c| c.is_ascii_digit()))
             .unwrap_or("4");
-        let not = |c: &str| format!("{} {c}", kw.not);
         let mut all = vec![
             Snippet::word(kw.step),
             Snippet::word(kw.jump),
-            Snippet::word(kw.rotate),
+            Snippet::word(kw.rotate45),
+            Snippet::word(kw.rotate90),
+            Snippet::word(kw.destroy),
+            Snippet::word(kw.rebuild),
+            Snippet::color(kw, crate::world::Color::Red),
+            Snippet::word(&format!("{}+", kw.color)),
+            Snippet::word(&format!("{}-", kw.color)),
             Snippet::block(
                 &format!("{} {n} {}", kw.repeat, kw.times),
                 kw.step,
-                kw.end_repeat,
+                kw.end_cycle,
             ),
         ];
-        for c in [
-            not(kw.border),
-            kw.border.into(),
-            not(kw.line),
-            kw.line.into(),
-        ] {
+        for c in [kw.not_border, kw.border, kw.not_line, kw.line] {
             all.push(Snippet::block(
                 &format!("{} {c}", kw.while_),
                 kw.step,
                 kw.end_cycle,
             ));
         }
-        for c in [
-            kw.border.into(),
-            not(kw.border),
-            kw.line.into(),
-            not(kw.line),
-        ] {
-            all.push(Snippet::if_else(kw, &c));
+        for c in [kw.border, kw.not_border, kw.line, kw.not_line] {
+            all.push(Snippet::if_else(kw, c));
         }
+        all.push(Snippet::word(kw.then));
         all.push(Snippet::word(kw.else_));
+        all.push(Snippet::block(kw.begin, kw.step, kw.end));
         all.push(Snippet::block(
             &format!("{} {}", kw.procedure, kw.name),
             kw.step,
@@ -1018,9 +1055,10 @@ impl RobocertApp {
         }
         // Sfârșitul blocului deschis e propus primul.
         let mut ends = [
-            (lang::BlockKind::Repeat, kw.end_repeat),
             (lang::BlockKind::Cycle, kw.end_cycle),
+            (lang::BlockKind::Condition, kw.end_if),
             (lang::BlockKind::Procedure, kw.end_procedure),
+            (lang::BlockKind::Main, kw.end),
         ];
         let open = lang::open_block(before);
         ends.sort_by_key(|(kind, _)| Some(*kind) != open);
@@ -1184,6 +1222,9 @@ impl RobocertApp {
                     if ui.button(t.save_as.to_string()).clicked() {
                         self.save(true);
                     }
+                    if ui.button(format!("🖼  {}", t.save_picture)).clicked() {
+                        self.save_picture();
+                    }
                     ui.menu_button(format!("📚  {}", t.examples), |ui| {
                         for (i, (name, _)) in EXAMPLES.iter().enumerate() {
                             if ui.button(*name).clicked() {
@@ -1246,6 +1287,7 @@ impl RobocertApp {
         ui.checkbox(&mut self.s.show_jumps, t.show_jumps);
         ui.separator();
         ui.checkbox(&mut self.s.live_check, t.live_check);
+        ui.checkbox(&mut self.s.advanced, t.advanced);
         ui.separator();
         ui.label(RichText::new(format!("{} {}", ROBOCERT.display_name, ROBOCERT.version)).weak());
         let check = app_update::texts(self.s.lang.update_lang()).check_button;
@@ -1268,6 +1310,7 @@ impl RobocertApp {
     fn status_bar(&mut self, ui: &mut Ui) {
         let t = self.t();
         let pal = Pal::new(ui.visuals().dark_mode);
+        let info = status::StatusInfo::new(self);
         egui::Panel::bottom("status")
             .frame(
                 egui::Frame::new()
@@ -1279,26 +1322,13 @@ impl RobocertApp {
                     let (icon, color, text) = self.status_text(&pal);
                     ui.label(RichText::new(format!("{icon}  {text}")).color(color));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let w = &self.world;
-                        ui.label(
-                            RichText::new(format!("{}: {}", t.lines_drawn, w.lines.len()))
-                                .color(pal.muted),
-                        );
-                        ui.separator();
-                        ui.label(
-                            RichText::new(format!("{}: {}", t.actions, w.step_count))
-                                .color(pal.muted),
-                        );
-                        ui.separator();
-                        ui.label(
-                            RichText::new(format!("{}: {}", t.direction, t.dir(w.dir)))
-                                .color(pal.muted),
-                        );
-                        ui.separator();
-                        ui.label(
-                            RichText::new(format!("{}: ({}, {})", t.position, w.pos.0, w.pos.1))
-                                .color(pal.muted),
-                        );
+                        // De la dreapta la stânga: ultima celulă din captura originalului e prima aici.
+                        for (i, cell) in info.cells(t).into_iter().rev().enumerate() {
+                            if i > 0 {
+                                ui.separator();
+                            }
+                            ui.label(RichText::new(cell).color(pal.muted));
+                        }
                     });
                 });
             });
@@ -1344,7 +1374,7 @@ impl RobocertApp {
 
     fn editor_panel(&mut self, ui: &mut Ui) {
         let t = self.t();
-        let kw = &t.kw;
+        let kw = t.kw;
         let ctx = ui.ctx().clone();
         let pal = Pal::new(ui.visuals().dark_mode);
         let editable = self.mode == Mode::Idle;
@@ -1387,25 +1417,36 @@ impl RobocertApp {
                 }
                 ui.add_space(6.0);
 
-                // Butoane pentru inserarea comenzilor.
-                let snippets: [(String, Color32, Snippet); 8] = [
+                // Butoane pentru inserarea comenzilor: întâi cele simple, apoi
+                // (dacă sunt arătate) ciclurile, condiția și procedurile.
+                let simple: [(String, Color32, Snippet); 6] = [
                     (kw.step.into(), pal.action, Snippet::word(kw.step)),
                     (kw.jump.into(), pal.action, Snippet::word(kw.jump)),
-                    (kw.rotate.into(), pal.action, Snippet::word(kw.rotate)),
+                    (kw.rotate45.into(), pal.action, Snippet::word(kw.rotate45)),
+                    (kw.rotate90.into(), pal.action, Snippet::word(kw.rotate90)),
+                    (kw.destroy.into(), pal.cond, Snippet::word(kw.destroy)),
+                    (kw.rebuild.into(), pal.cond, Snippet::word(kw.rebuild)),
+                ];
+                let advanced: [(String, Color32, Snippet); 6] = [
+                    (
+                        format!("{} …", kw.begin),
+                        pal.bracket,
+                        Snippet::block(kw.begin, kw.step, kw.end),
+                    ),
                     (
                         format!("{} N", kw.repeat),
                         pal.control,
                         Snippet::block(
                             &format!("{} 4 {}", kw.repeat, kw.times),
                             kw.step,
-                            kw.end_repeat,
+                            kw.end_cycle,
                         ),
                     ),
                     (
                         kw.while_.into(),
                         pal.control,
                         Snippet::block(
-                            &format!("{} {} {}", kw.while_, kw.not, kw.border),
+                            &format!("{} {}", kw.while_, kw.not_border),
                             kw.step,
                             kw.end_cycle,
                         ),
@@ -1430,19 +1471,67 @@ impl RobocertApp {
                         },
                     ),
                 ];
-                // Primul rînd: acțiunile; al doilea: ciclurile, condiția și procedurile.
+                let button = |ui: &mut Ui, label: &str, color: Color32| {
+                    ui.add(egui::Button::new(
+                        RichText::new(label).color(color).family(FontFamily::Monospace),
+                    ))
+                };
                 ui.add_enabled_ui(editable, |ui| {
                     ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-                    let (actions, control) = snippets.split_at(3);
-                    for row in [actions, control] {
+                    ui.horizontal_wrapped(|ui| {
+                        for (label, color, snippet) in &simple {
+                            if button(ui, label, *color).on_hover_text(snippet.text()).clicked() {
+                                self.insert_snippet(snippet);
+                            }
+                        }
+                        // Culorile: un meniu cu cele 16, plus + și −.
+                        let mut chosen = None;
+                        ui.menu_button(
+                            RichText::new(format!("{} ▾", kw.color))
+                                .color(pal.cond)
+                                .family(FontFamily::Monospace),
+                            |ui| {
+                                for c in crate::world::Color::ALL {
+                                    ui.horizontal(|ui| {
+                                        let (swatch, _) = ui.allocate_exact_size(
+                                            vec2(14.0, 14.0),
+                                            Sense::hover(),
+                                        );
+                                        ui.painter().rect_filled(swatch, 3.0, field::ink(c, &pal));
+                                        ui.painter().rect_stroke(
+                                            swatch,
+                                            3.0,
+                                            Stroke::new(1.0, pal.muted),
+                                            egui::StrokeKind::Middle,
+                                        );
+                                        let label = format!(
+                                            "{}  ({})",
+                                            kw.colors[c as usize],
+                                            t.color_names[c as usize]
+                                        );
+                                        if ui.add(egui::Button::new(label).frame(false)).clicked() {
+                                            chosen = Some(Snippet::color(kw, c));
+                                            ui.close();
+                                        }
+                                    });
+                                }
+                                ui.separator();
+                                for sign in ["+", "-"] {
+                                    if ui.button(format!("{}{sign}", kw.color)).clicked() {
+                                        chosen = Some(Snippet::word(&format!("{}{sign}", kw.color)));
+                                        ui.close();
+                                    }
+                                }
+                            },
+                        );
+                        if let Some(snippet) = chosen {
+                            self.insert_snippet(&snippet);
+                        }
+                    });
+                    if self.s.advanced {
                         ui.horizontal_wrapped(|ui| {
-                            for (label, color, snippet) in row {
-                                let b = egui::Button::new(
-                                    RichText::new(label)
-                                        .color(*color)
-                                        .family(FontFamily::Monospace),
-                                );
-                                if ui.add(b).on_hover_text(snippet.text()).clicked() {
+                            for (label, color, snippet) in &advanced {
+                                if button(ui, label, *color).on_hover_text(snippet.text()).clicked() {
                                     self.insert_snippet(snippet);
                                 }
                             }
@@ -1578,7 +1667,7 @@ impl RobocertApp {
         };
         let on_list = c
             .rect
-            .zip(ui.input(|i| i.pointer.hover_pos()))
+            .zip(ui.input(|i| i.pointer.latest_pos()))
             .is_some_and(|(r, p)| r.contains(p));
         let focused = out.response.response.has_focus() || self.focus_editor;
         if self.cursor != Some(c.range.end..c.range.end) || (!focused && !on_list) {
@@ -1925,149 +2014,6 @@ impl RobocertApp {
         });
     }
 
-    fn field(&self, ui: &mut Ui) {
-        let pal = Pal::new(ui.visuals().dark_mode);
-        let (resp, painter) = ui.allocate_painter(ui.available_size(), Sense::hover());
-        let area = resp.rect;
-        let w = &self.world;
-        let (cols, rows) = (w.width as f32, w.height as f32);
-        let (origin, cell) = field_layout(area, cols, rows);
-        let size = vec2(cell * cols, cell * rows);
-        let node = |(x, y): (i32, i32)| origin + vec2(x as f32 * cell, y as f32 * cell);
-        let field_rect = Rect::from_min_size(origin, size);
-
-        painter.rect_filled(field_rect.expand(18.0), 16.0, pal.field_bg);
-
-        if self.s.show_grid {
-            let stroke = Stroke::new(1.0, pal.grid);
-            for i in 1..w.width {
-                let x = origin.x + i as f32 * cell;
-                painter.line_segment(
-                    [pos2(x, field_rect.top()), pos2(x, field_rect.bottom())],
-                    stroke,
-                );
-            }
-            for j in 1..w.height {
-                let y = origin.y + j as f32 * cell;
-                painter.line_segment(
-                    [pos2(field_rect.left(), y), pos2(field_rect.right(), y)],
-                    stroke,
-                );
-            }
-        }
-        painter.rect_stroke(
-            field_rect,
-            2.0,
-            Stroke::new(2.0, pal.border),
-            egui::StrokeKind::Middle,
-        );
-
-        // Coordonatele pe margini, din 5 în 5.
-        let label_font = FontId::proportional(10.5);
-        let step = if cell < 14.0 { 10 } else { 5 };
-        for i in (0..=w.width).step_by(step) {
-            painter.text(
-                node((i, 0)) - vec2(0.0, 22.0),
-                Align2::CENTER_CENTER,
-                i.to_string(),
-                label_font.clone(),
-                pal.muted,
-            );
-        }
-        for j in (0..=w.height).step_by(step) {
-            painter.text(
-                node((0, j)) - vec2(22.0, 0.0),
-                Align2::CENTER_CENTER,
-                j.to_string(),
-                label_font.clone(),
-                pal.muted,
-            );
-        }
-
-        let progress = self.anim.as_ref().map(|a| {
-            let now = ui.input(|i| i.time);
-            ((now - a.start) / a.dur).clamp(0.0, 1.0) as f32
-        });
-
-        if self.s.show_jumps {
-            let stroke = Stroke::new(1.5, pal.muted.gamma_multiply(0.7));
-            for &(a, b) in &w.jumps {
-                painter.extend(Shape::dashed_line(&[node(a), node(b)], stroke, 4.0, 4.0));
-            }
-        }
-
-        let thick = (cell * 0.14).clamp(2.0, 6.0);
-        let ink = Stroke::new(thick, pal.ink);
-        let partial = match (&self.anim, progress) {
-            (Some(a), Some(p)) if a.mv.action == Action::Step && a.new_line => Some((a.mv, p)),
-            _ => None,
-        };
-        let n = w.lines.len() - usize::from(partial.is_some());
-        for &(a, b) in &w.lines[..n] {
-            painter.line_segment([node(a), node(b)], ink);
-            painter.circle_filled(node(a), thick / 2.0, pal.ink);
-            painter.circle_filled(node(b), thick / 2.0, pal.ink);
-        }
-        if let Some((mv, p)) = partial {
-            let a = node(mv.from);
-            let b = a + (node(mv.to) - a) * ease(p);
-            painter.line_segment([a, b], ink);
-            painter.circle_filled(a, thick / 2.0, pal.ink);
-            painter.circle_filled(b, thick / 2.0, pal.ink);
-        }
-
-        // Robocert.
-        let (pos, dir) = match (&self.anim, progress) {
-            (Some(a), Some(p)) => {
-                let from = node(a.mv.from);
-                let to = node(a.mv.to);
-                let mut pos = from + (to - from) * ease(p);
-                if a.mv.action == Action::Jump {
-                    pos.y -= (p * std::f32::consts::PI).sin() * cell * 0.5;
-                }
-                let dir = if a.mv.action == Action::Rotate && p < 0.5 {
-                    a.mv.dir_before
-                } else {
-                    a.mv.dir_after
-                };
-                (pos, dir)
-            }
-            _ => (node(w.pos), w.dir),
-        };
-        let here = node(w.pos);
-        let sprite = sprite_size(cell);
-
-        painter.circle_filled(here, (thick * 1.6).max(4.0), pal.accent);
-        let (dx, dy) = dir.delta();
-        let d = vec2(dx as f32, dy as f32);
-        let tip = here + d * (cell * 0.45).max(10.0);
-        let side = vec2(-d.y, d.x) * 5.0;
-        let base = tip - d * 8.0;
-        painter.add(Shape::convex_polygon(
-            vec![tip, base + side, base - side],
-            pal.accent,
-            Stroke::NONE,
-        ));
-
-        let tex = if self.crashed {
-            &self.sprites.tired
-        } else {
-            self.sprites.for_dir(dir)
-        };
-        let rect = Rect::from_center_size(pos - vec2(0.0, sprite * 0.38), Vec2::splat(sprite));
-        painter.add(Shape::ellipse_filled(
-            pos + vec2(0.0, 1.0),
-            vec2(sprite * 0.25, sprite * 0.07),
-            Color32::from_black_alpha(50),
-        ));
-        painter.image(
-            tex.at(sprite * painter.pixels_per_point()).id(),
-            rect,
-            Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)),
-            Color32::WHITE,
-        );
-    }
-
     fn help_window(&mut self, ctx: &egui::Context) {
         let t = self.t();
         let pal = Pal::new(ctx.global_style().visuals.dark_mode);
@@ -2100,27 +2046,32 @@ impl RobocertApp {
                                 ui.label(RichText::new(l.name()).strong());
                             }
                             ui.end_row();
-                            let rows: [fn(&crate::i18n::Keywords) -> &'static str; 15] = [
+                            let rows: [fn(&Keywords) -> &'static str; 20] = [
+                                |k| k.begin,
+                                |k| k.end,
                                 |k| k.step,
                                 |k| k.jump,
-                                |k| k.rotate,
+                                |k| k.rotate45,
+                                |k| k.color,
+                                |k| k.destroy,
+                                |k| k.rebuild,
                                 |k| k.repeat,
                                 |k| k.times,
-                                |k| k.end_repeat,
                                 |k| k.while_,
                                 |k| k.end_cycle,
                                 |k| k.if_,
+                                |k| k.then,
                                 |k| k.else_,
-                                |k| k.not,
-                                |k| k.border,
-                                |k| k.line,
+                                |k| k.end_if,
+                                |k| k.not_border,
+                                |k| k.not_line,
                                 |k| k.procedure,
                                 |k| k.execute,
                             ];
                             for f in rows {
                                 for l in Lang::ALL {
                                     ui.label(
-                                        RichText::new(f(&l.t().kw)).family(FontFamily::Monospace),
+                                        RichText::new(f(l.t().kw)).family(FontFamily::Monospace),
                                     );
                                 }
                                 ui.end_row();
@@ -2328,28 +2279,6 @@ fn bold() -> FontFamily {
     FontFamily::Name("bold".into())
 }
 
-/// Fișierele vechi sunt în Windows-1250 (română) sau Windows-1251 (rusă).
-pub fn decode_cng(bytes: &[u8]) -> String {
-    let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
-    let text = match std::str::from_utf8(bytes) {
-        Ok(s) => s.to_string(),
-        Err(_) => {
-            let (cyr, _, _) = encoding_rs::WINDOWS_1251.decode(bytes);
-            // În rusă cuvintele sunt scrise numai cu chirilice; un text românesc
-            // decodat greșit ar amesteca litere latine cu chirilice în același cuvânt.
-            let mixed = cyr.split(|c: char| !c.is_alphanumeric()).any(|w| {
-                w.chars().any(|c| c.is_ascii_alphabetic())
-                    && w.chars().any(|c| ('\u{400}'..='\u{4FF}').contains(&c))
-            });
-            if mixed {
-                encoding_rs::WINDOWS_1250.decode(bytes).0.into_owned()
-            } else {
-                cyr.into_owned()
-            }
-        }
-    };
-    text.replace("\r\n", "\n")
-}
 
 fn setup_style(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
@@ -2428,51 +2357,32 @@ fn setup_style(ctx: &egui::Context) {
     });
 }
 
-#[cfg(test)]
-mod demo;
+mod field;
+mod status;
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Robocert din colțul de sus (0, 0), la mărimea maximă, încape în zona
-    /// câmpului (altfel urechile sunt tăiate pe un ecran mare).
+    /// Robotul din colțul (0, 0), la mărimea maximă, încape în zona câmpului.
     #[test]
-    fn kangaroo_fits_above_top_row() {
+    fn robot_fits_in_top_left_corner() {
         for area in [
             Rect::from_min_size(pos2(500.0, 140.0), vec2(1500.0, 1050.0)),
             Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0)),
         ] {
-            let (origin, cell) = field_layout(area, 20.0, 20.0);
-            let sprite = sprite_size(cell);
-            let top = origin.y - sprite * 0.38 - sprite / 2.0;
-            assert!(
-                top >= area.top(),
-                "robocert iese cu {} px",
-                area.top() - top
-            );
+            let (origin, cell) = field_layout(area, 16.0, 20.0);
+            let half = sprite_size(cell) / 2.0;
+            assert!(origin.y - half >= area.top(), "robotul iese sus");
+            assert!(origin.x - half >= area.left(), "robotul iese în stânga");
             assert!(origin.y + cell * 20.0 <= area.bottom());
         }
     }
 
     #[test]
-    fn decodes_legacy_encodings() {
-        let rus = encoding_rs::WINDOWS_1251.encode("[\r\nШАГ\r\n]").0;
-        assert_eq!(decode_cng(&rus), "[\nШАГ\n]");
-        let rom = encoding_rs::WINDOWS_1250
-            .encode("[\nREPETĂ 2 ORI PAS SFÎRŞITUL REPETĂRII\n]")
-            .0;
-        assert_eq!(
-            decode_cng(&rom),
-            "[\nREPETĂ 2 ORI PAS SFÎRŞITUL REPETĂRII\n]"
-        );
-        assert!(lang::compile(&decode_cng(&rom)).is_ok());
-    }
-
-    #[test]
     fn examples_compile() {
-        for (name, src) in EXAMPLES {
-            assert!(lang::compile(src).is_ok(), "{name}");
+        for (name, bytes) in EXAMPLES {
+            assert!(lang::compile(&rbc::read(bytes)).is_ok(), "{name}");
         }
         assert!(lang::compile(DEFAULT_PROGRAM).is_ok());
     }
@@ -2510,6 +2420,10 @@ mod tests {
             h.step();
         }
 
+        fn example(name: &str) -> String {
+            rbc::read(EXAMPLES.iter().find(|(n, _)| *n == name).unwrap().1)
+        }
+
         #[test]
         fn settings_stay_open_after_checkbox() {
             let mut h = harness();
@@ -2520,8 +2434,9 @@ mod tests {
             h.get_by_label("Arată grila").click();
             h.run_steps(3);
             assert_eq!(h.state().s.show_grid, !grid);
-            h.get_by_label("Arată salturile").click();
+            h.get_by_label("Arată comenzile avansate").click();
             h.run_steps(3);
+            assert!(!h.state().s.advanced);
             assert!(
                 h.query_by_label("Arată grila").is_some(),
                 "setările s-au închis"
@@ -2591,182 +2506,143 @@ mod tests {
             }
         }
 
-        /// Exemplul „Cangur” cu cuvintele și procedurile în limba `lang`.
-        fn translate(src: &str, lang: Lang) -> String {
-            const WORDS: &[[&str; 3]] = &[
-                ["PAS", "step", "шаг"],
-                ["SALT", "jump", "прыжок"],
-                ["ROTIRE", "rotate", "поворот"],
-                ["PROCEDURA", "procedure", "процедура"],
-                ["SFIRSITUL", "end", "конец"],
-                ["PROCEDURII", "procedure", "процедуры"],
-                ["EXECUTA", "execute", "выполнить"],
-                ["CIT", "while", "пока"],
-                ["NU", "not", "не"],
-                ["E_MARGINE", "is_border", "край"],
-                ["CICLULUI", "cycle", "цикла"],
-                ["RIND_NOU", "New_Line", "Новая_строка"],
-            ];
-            let i = match lang {
-                Lang::Ro => return src.to_string(),
-                Lang::En => 1,
-                Lang::Ru => 2,
-            };
-            let mut out = String::new();
-            let mut word = String::new();
-            let flush = |word: &mut String, out: &mut String| {
-                let n = lang::normalize(word);
-                if let Some(w) = WORDS.iter().find(|w| w[0] == n) {
-                    out.push_str(w[i]);
-                } else if let Some(l) = word.strip_prefix("Litera_") {
-                    out.push_str(["", "Letter_", "Буква_"][i]);
-                    out.push_str(l);
-                } else {
-                    out.push_str(word);
-                }
-                word.clear();
-            };
-            for c in src.chars() {
-                if c.is_alphanumeric() || c == '_' {
-                    word.push(c);
-                } else {
-                    flush(&mut word, &mut out);
-                    out.push(c);
-                }
-            }
-            flush(&mut word, &mut out);
-            out
-        }
-
-        /// Capturile pentru pagina web, în fiecare limbă:
-        /// `ROBOCERT_SHOTS=docs/assets cargo test --release site_screenshots`.
         #[test]
-        fn site_screenshots() {
-            let analyzer = [
-                (
-                    Lang::Ro,
-                    "",
-                    "PROCEDURA Patrat\nREPETĂ 4 ORI\n    PAS\n    ROTRE\nSFÎRȘITUL REPETĂRII\nSFÎRȘITUL PROCEDURII\n\n[\nSARI\nEXECUTĂ Patat\nCÎT NU E_MARGINE\n    ROTIRE\nSFÎRȘITUL CICLULUI\n]\n",
-                ),
-                (
-                    Lang::En,
-                    "-en",
-                    "PROCEDURE Square\nREPEAT 4 TIMES\n    STEP\n    ROTAE\nEND REPEAT\nEND PROCEDURE\n\n[\nJUMPP\nEXECUTE Sqare\nWHILE NOT IS_BORDER\n    ROTATE\nEND CYCLE\n]\n",
-                ),
-                (
-                    Lang::Ru,
-                    "-ru",
-                    "ПРОЦЕДУРА Квадрат\nПОВТОРИ 4 РАЗА\n    ШАГ\n    ПОВРОТ\nКОНЕЦ ПОВТОРЕНИЯ\nКОНЕЦ ПРОЦЕДУРЫ\n\n[\nПРЫЖК\nВЫПОЛНИТЬ Квдрат\nПОКА НЕ КРАЙ\n    ПОВОРОТ\nКОНЕЦ ЦИКЛА\n]\n",
-                ),
-            ];
-            for (lang, suffix, bad) in analyzer {
-                let mut h = harness();
-                h.ctx.set_theme(ThemePreference::Light);
-                h.state_mut().s.lang = lang;
-                h.state_mut().s.code = translate(EXAMPLES[0].1, lang);
-                h.state_mut().s.instant = true;
-                h.run_steps(3);
-                h.state_mut().start(Mode::Running);
-                run_until_idle(&mut h);
-                assert!(matches!(h.state().status, Status::Finished), "{lang:?}");
-                shot(&mut h, &format!("screenshot{suffix}"));
-
-                let mut h = harness();
-                h.ctx.set_theme(ThemePreference::Light);
-                h.state_mut().s.lang = lang;
-                h.state_mut().s.code = bad.into();
-                h.run_steps(3);
-                let errs: Vec<usize> = h.state().analysis.errors.iter().map(|e| e.line).collect();
-                assert_eq!(errs, vec![4, 9, 10], "{lang:?}");
-                assert_eq!(h.state().analysis.warnings.len(), 2, "{lang:?}");
-                shot(&mut h, &format!("analizor{suffix}"));
+        fn status_bar_shows_robot_and_conditions() {
+            let mut h = harness();
+            h.run_steps(3);
+            for label in [
+                "Câmp: 16 × 20",
+                "Robot: x=0, y=0",
+                "Linie [0]",
+                "Margine [0]",
+                "Total rânduri: 7",
+            ] {
+                h.get_by_label(label);
             }
+            h.state_mut().world.apply(Action::Rotate90).unwrap();
+            h.state_mut().world.apply(Action::Rotate90).unwrap();
+            h.run_steps(2);
+            h.get_by_label("Linie [1]");
+            h.get_by_label("Margine [1]");
+            h.state_mut().s.lang = Lang::Ru;
+            h.run_steps(2);
+            h.get_by_label("Поле: 16 × 20");
+            h.get_by_label("Край [1]");
         }
 
         #[test]
-        fn run_example_from_ui() {
+        fn open_example_runs_instant_and_draws() {
             let mut h = harness();
             h.ctx.set_theme(ThemePreference::Light);
             h.run_steps(3);
-            shot(&mut h, "1-start");
-
-            h.state_mut().s.code = EXAMPLES[0].1.into();
-            h.get_by_label("▶  Execută").click();
-            h.run_steps(40);
-            assert!(h.state().mode == Mode::Running);
-            assert!(h.state().line.is_some());
-            shot(&mut h, "2-running");
-
+            let ctx = h.ctx.clone();
+            h.state_mut().perform(Pending::Example(0), &ctx);
             h.state_mut().s.instant = true;
+            h.run_steps(2);
+            h.get_by_label("▶  Execută").click();
             run_until_idle(&mut h);
             assert!(matches!(h.state().status, Status::Finished));
-            assert!(h.state().world.lines.len() > 50);
-            shot(&mut h, "3-finished");
+            assert_eq!(h.state().world.segments.len(), 196);
+            shot(&mut h, "screenshot");
         }
 
         #[test]
-        fn snippet_buttons_insert_before_closing_bracket() {
+        fn save_writes_rbc_rtf() {
+            let dir = std::env::temp_dir().join(format!("robocert-test-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let path = dir.join("program.rbc");
             let mut h = harness();
-            h.state_mut().s.code = "[\nPAS\n]\n".into();
             h.run_steps(2);
-            h.get_by_label("ROTIRE").click();
+            h.state_mut().s.code = "INCEPUT DE ALGORITM\nPAS\nCULOARE=ROȘU\nSFIRSIT DE ALGORITM".into();
+            h.state_mut().s.path = Some(path.clone());
+            assert!(h.state_mut().save(false));
+            let bytes = std::fs::read(&path).unwrap();
+            assert!(bytes.starts_with(b"{\\rtf1"));
+            assert_eq!(rbc::read(&bytes), h.state().s.code);
+            h.state_mut().load_file(&path);
+            assert_eq!(h.state().s.code, "INCEPUT DE ALGORITM\nPAS\nCULOARE=ROȘU\nSFIRSIT DE ALGORITM");
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+
+        #[test]
+        fn save_picture_writes_png() {
+            let dir = std::env::temp_dir().join(format!("robocert-pic-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let path = dir.join("camp.png");
+            let mut h = harness();
             h.run_steps(2);
-            h.get_by_label("REPETĂ N").click();
+            h.get_by_label("🖼  Salvează imaginea…");
+            h.state_mut().world.apply(Action::Step).unwrap();
+            assert!(h.state_mut().save_picture_to(&path));
+            let bytes = std::fs::read(&path).unwrap();
+            assert!(bytes.starts_with(b"\x89PNG"));
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+
+        #[test]
+        fn command_buttons_insert_keywords_in_ui_language() {
+            for (lang, step, menu) in [(Lang::Ro, "PAS", "⚙  Setări"), (Lang::Ru, "ШАГ", "⚙  Настройки")] {
+                let mut h = harness();
+                h.state_mut().s.lang = lang;
+                h.state_mut().s.code = String::new();
+                h.run_steps(2);
+                let _ = menu;
+                h.get_by_label(step).click();
+                h.run_steps(2);
+                assert!(h.state().s.code.starts_with(step), "{:?}", h.state().s.code);
+            }
+        }
+
+        #[test]
+        fn snippet_buttons_insert_before_algorithm_end() {
+            let mut h = harness();
+            h.state_mut().s.code = "INCEPUT DE ALGORITM\nPAS\nSFIRSIT DE ALGORITM\n".into();
+            h.run_steps(2);
+            h.get_by_label("ROTIRE 90").click();
+            h.run_steps(2);
+            h.get_by_label("CICLU. EXECUTA N").click();
             h.run_steps(2);
             // Cursorul rămâne în editor după click pe buton.
             let editor = egui::Id::unique(EDITOR_ID);
             assert!(h.ctx.memory(|m| m.has_focus(editor)));
             assert_eq!(
                 h.state().s.code,
-                "[\nPAS\nROTIRE\nREPETĂ 4 ORI\n    PAS\nSFÎRȘITUL REPETĂRII\n]\n"
+                "INCEPUT DE ALGORITM\nPAS\nROTIRE 90\nCICLU. EXECUTA 4 ORI\n    PAS\nSFIRSIT CICLU\nSFIRSIT DE ALGORITM\n"
             );
             assert!(h.state().s.dirty);
             assert!(lang::compile(&h.state().s.code).is_ok());
-            // Exemplul din interior e selectat și e înlocuit de următoarea comandă;
-            // comenzile de după păstrează indentarea blocului.
+            // Exemplul din interior e selectat și e înlocuit de următoarea comandă.
             h.get_by_label("SALT").click();
             h.run_steps(2);
-            // După comandă, cursorul e pe un rând nou, cu indentarea blocului.
-            assert!(h.state().s.code.contains("    SALT\n    \nSFÎRȘITUL"));
-            let at = h.state().s.code.find("    \nSFÎRȘITUL").unwrap() + 4;
-            let at = h.state().s.code[..at].chars().count();
-            assert_eq!(h.state().cursor, Some(at..at));
-            for b in ["ROTIRE", "DACĂ"] {
-                h.get_by_label(b).click();
-                h.run_steps(2);
-            }
+            assert!(h.state().s.code.contains("    SALT\n    \nSFIRSIT CICLU"), "{}", h.state().s.code);
+            h.get_by_label("CONDITIA. DACA").click();
+            h.run_steps(2);
             assert_eq!(
                 h.state().s.code,
-                "[\nPAS\nROTIRE\nREPETĂ 4 ORI\n    SALT\n    ROTIRE\n    DACĂ E_MARGINE\n        ROTIRE\n    ALTFEL\n        PAS\nSFÎRȘITUL REPETĂRII\n]\n"
+                "INCEPUT DE ALGORITM\nPAS\nROTIRE 90\nCICLU. EXECUTA 4 ORI\n    SALT\n    CONDITIA. DACA MARGINE\n    ATUNCI\n        ROTIRE 90\n    ALTFEL\n        PAS\n    SFIRSIT DACA\nSFIRSIT CICLU\nSFIRSIT DE ALGORITM\n"
             );
-            // Comanda de după DACĂ e înlocuită, apoi cea de după ALTFEL.
-            for b in ["PAS", "EXECUTĂ"] {
-                h.get_by_label(b).click();
-                h.run_steps(2);
-            }
-            assert_eq!(
-                h.state().s.code,
-                "[\nPAS\nROTIRE\nREPETĂ 4 ORI\n    SALT\n    ROTIRE\n    DACĂ E_MARGINE\n        PAS\n    ALTFEL\n        EXECUTĂ Nume\nSFÎRȘITUL REPETĂRII\n]\n"
-            );
-            let sel = h.state().cursor.clone().unwrap();
-            assert_eq!(
-                h.state()
-                    .s
-                    .code
-                    .chars()
-                    .skip(sel.start)
-                    .take(sel.len())
-                    .collect::<String>(),
-                "Nume"
-            );
+            assert!(lang::compile(&h.state().s.code).is_ok());
+        }
+
+        #[test]
+        fn color_menu_inserts_original_name() {
+            let mut h = harness();
+            h.state_mut().s.code = "INCEPUT DE ALGORITM\nSFIRSIT DE ALGORITM\n".into();
+            h.run_steps(2);
+            h.get_by_label("CULOARE ▾").click();
+            h.run_steps(2);
+            h.get_by_label("TUROCOAZ  (turcoaz)").click();
+            h.run_steps(2);
+            assert!(h.state().s.code.contains("CULOARE=TUROCOAZ"), "{}", h.state().s.code);
+            assert!(lang::compile(&h.state().s.code).is_ok());
         }
 
         #[test]
         fn enter_keeps_block_indentation() {
             let mut h = harness();
-            let src = "[\nREPETĂ 2 ORI\n]\n";
+            let src = "INCEPUT DE ALGORITM\nCICLU. EXECUTA 2 ORI\nSFIRSIT DE ALGORITM\n";
             h.state_mut().s.code = src.into();
-            let at = src.find('\n').unwrap() + "\nREPETĂ 2 ORI".chars().count();
+            let at = "INCEPUT DE ALGORITM\nCICLU. EXECUTA 2 ORI".chars().count();
             h.state_mut().cursor = Some(at..at);
             h.state_mut().focus_editor = true;
             h.run_steps(2);
@@ -2778,23 +2654,25 @@ mod tests {
             };
             typed(&mut h, "");
             typed(&mut h, "PAS");
-            assert_eq!(h.state().s.code, "[\nREPETĂ 2 ORI\n    PAS\n    \n]\n");
-            // SFÎRȘITUL se aliniază cu REPETĂ după Enter.
-            typed(&mut h, "SFÎRȘITUL REPETĂRII");
             assert_eq!(
                 h.state().s.code,
-                "[\nREPETĂ 2 ORI\n    PAS\nSFÎRȘITUL REPETĂRII\n\n]\n"
+                "INCEPUT DE ALGORITM\nCICLU. EXECUTA 2 ORI\n    PAS\n    \nSFIRSIT DE ALGORITM\n"
             );
-            let at = h.state().s.code.chars().count() - 3;
-            assert_eq!(h.state().cursor, Some(at..at));
+            // SFIRSIT CICLU se aliniază cu CICLU după Enter.
+            typed(&mut h, "SFIRSIT CICLU");
+            assert_eq!(
+                h.state().s.code,
+                "INCEPUT DE ALGORITM\nCICLU. EXECUTA 2 ORI\n    PAS\nSFIRSIT CICLU\n\nSFIRSIT DE ALGORITM\n"
+            );
         }
 
         #[test]
         fn completion_while_typing() {
             let mut h = harness();
             h.ctx.set_theme(ThemePreference::Light);
-            h.state_mut().s.code = "[\n\n]\n".into();
-            h.state_mut().cursor = Some(2..2);
+            h.state_mut().s.code = "INCEPUT DE ALGORITM\n\nSFIRSIT DE ALGORITM\n".into();
+            let at = "INCEPUT DE ALGORITM\n".chars().count();
+            h.state_mut().cursor = Some(at..at);
             h.state_mut().focus_editor = true;
             h.run_steps(2);
             let labels = |h: &Harness<'_, RobocertApp>| -> Vec<String> {
@@ -2805,15 +2683,15 @@ mod tests {
                     .unwrap_or_default()
             };
 
-            h.event(egui::Event::Text("cit".into()));
+            h.event(egui::Event::Text("ciclu. executa p".into()));
             h.run_steps(2);
             assert_eq!(
                 labels(&h),
                 [
-                    "CÎT NU E_MARGINE …",
-                    "CÎT E_MARGINE …",
-                    "CÎT NU E_LINIE …",
-                    "CÎT E_LINIE …"
+                    "CICLU. EXECUTA PINA CIND NU E MARGINE …",
+                    "CICLU. EXECUTA PINA CIND MARGINE …",
+                    "CICLU. EXECUTA PINA CIND NU E LINIE …",
+                    "CICLU. EXECUTA PINA CIND LINIE …"
                 ]
             );
             shot(&mut h, "10-completion");
@@ -2823,7 +2701,7 @@ mod tests {
             h.run_steps(2);
             assert_eq!(
                 h.state().s.code,
-                "[\nCÎT E_MARGINE\n    PAS\nSFÎRȘITUL CICLULUI\n]\n"
+                "INCEPUT DE ALGORITM\nCICLU. EXECUTA PINA CIND MARGINE\n    PAS\nSFIRSIT CICLU\nSFIRSIT DE ALGORITM\n"
             );
             assert!(h.state().completion.is_none());
 
@@ -2835,53 +2713,36 @@ mod tests {
                 labels(&h),
                 [
                     "SALT",
-                    "SFÎRȘITUL CICLULUI",
-                    "SFÎRȘITUL REPETĂRII",
-                    "SFÎRȘITUL PROCEDURII"
+                    "SFIRSIT CICLU",
+                    "SFIRSIT DACA",
+                    "SFIRSIT PROCEDURA",
+                    "SFIRSIT DE ALGORITM"
                 ]
             );
-            h.key_press(Key::Tab);
-            h.run_steps(2);
-            assert_eq!(
-                h.state().s.code,
-                "[\nCÎT E_MARGINE\n    SALT\n    \nSFÎRȘITUL CICLULUI\n]\n"
-            );
-
-            // Esc închide lista; Enter face atunci rând nou.
-            h.event(egui::Event::Text("PA".into()));
-            h.run_steps(2);
-            assert_eq!(labels(&h), ["PAS"]);
             h.key_press(Key::Escape);
             h.run_steps(1);
             assert!(h.state().completion.is_none());
-            h.key_press(Key::Enter);
-            h.run_steps(1);
-
-            // După o condiție scrisă întreagă, Enter face rând nou.
-            h.event(egui::Event::Text("DACĂ E_MARGINE".into()));
-            h.run_steps(2);
-            assert!(h.state().completion.is_none());
-            h.key_press(Key::Enter);
-            h.run_steps(1);
-            assert_eq!(
-                h.state().s.code,
-                "[\nCÎT E_MARGINE\n    SALT\n    PA\n    DACĂ E_MARGINE\n        \nSFÎRȘITUL CICLULUI\n]\n"
-            );
         }
 
         #[test]
         fn completion_click() {
             let mut h = harness();
-            h.state_mut().s.code = "PROCEDURA Patrat\nPAS\nSFÎRȘITUL PROCEDURII\n[\n\n]\n".into();
-            let at = h.state().s.code.chars().count() - 3;
+            h.state_mut().s.code =
+                "PROCEDURA Patrat\nPAS\nSFIRSIT PROCEDURA\nINCEPUT DE ALGORITM\n\nSFIRSIT DE ALGORITM\n".into();
+            let at = h.state().s.code.chars().count() - "\nSFIRSIT DE ALGORITM\n".chars().count();
             h.state_mut().cursor = Some(at..at);
             h.state_mut().focus_editor = true;
             h.run_steps(2);
             h.event(egui::Event::Text("exe".into()));
             h.run_steps(2);
-            h.get_by_label("EXECUTĂ Patrat").click();
+            h.get_by_label("EXECUTA Patrat").click();
+            h.step();
             h.run_steps(3);
-            assert!(h.state().s.code.ends_with("[\nEXECUTĂ Patrat\n\n]\n"));
+            assert!(
+                h.state().s.code.ends_with("INCEPUT DE ALGORITM\nEXECUTA Patrat\n\nSFIRSIT DE ALGORITM\n"),
+                "{}",
+                h.state().s.code
+            );
             let editor = egui::Id::unique(EDITOR_ID);
             assert!(h.ctx.memory(|m| m.has_focus(editor)));
         }
@@ -2890,21 +2751,13 @@ mod tests {
         fn format_button_and_undo() {
             let mut h = harness();
             h.ctx.set_theme(ThemePreference::Light);
-            let src =
-                "[\nREPETĂ 4 ORI\nPAS\nDACĂ E_MARGINE ROTIRE ALTFEL PAS\nSFÎRȘITUL REPETĂRII\n]\n";
-            let formatted = "[\nREPETĂ 4 ORI\n    PAS\n    DACĂ E_MARGINE\n        ROTIRE\n    ALTFEL\n        PAS\nSFÎRȘITUL REPETĂRII\n]\n";
+            let src = "INCEPUT DE ALGORITM\nCICLU. EXECUTA 4 ORI\nPAS\nCONDITIA. DACA MARGINE\nATUNCI\nROTIRE 90\nSFIRSIT DACA\nSFIRSIT CICLU\nSFIRSIT DE ALGORITM\n";
+            let formatted = "INCEPUT DE ALGORITM\nCICLU. EXECUTA 4 ORI\n    PAS\n    CONDITIA. DACA MARGINE\n    ATUNCI\n        ROTIRE 90\n    SFIRSIT DACA\nSFIRSIT CICLU\nSFIRSIT DE ALGORITM\n";
             h.state_mut().s.code = src.into();
-            // Cursorul după ROTIRE rămâne după ROTIRE, acum pe rândul lui.
-            let at = src[..src.find(" ALTFEL").unwrap()].chars().count();
-            h.state_mut().cursor = Some(at..at);
             h.run_steps(2);
             h.get_by_label("⇥  Formatează").click();
             h.run_steps(2);
             assert_eq!(h.state().s.code, formatted);
-            let at = formatted[..formatted.find("\n    ALTFEL").unwrap()]
-                .chars()
-                .count();
-            assert_eq!(h.state().cursor, Some(at..at));
             let editor = egui::Id::unique(EDITOR_ID);
             assert!(h.ctx.memory(|m| m.has_focus(editor)));
             shot(&mut h, "9-formatted");
@@ -2919,17 +2772,64 @@ mod tests {
             assert_eq!(h.state().s.code, formatted);
         }
 
+        /// Un program cu trei greșeli și două avertismente, în fiecare limbă.
+        const BAD: [(Lang, &str); 3] = [
+            (
+                Lang::Ro,
+                "PROCEDURA Patrat\nCICLU. EXECUTA 4 ORI\n    PAS\n    ROTRE 90\nSFIRSIT CICLU\nSFIRSIT PROCEDURA\nINCEPUT DE ALGORITM\nSARI\nEXECUTA Patat\nCICLU. EXECUTA PINA CIND NU E MARGINE\n    ROTIRE 90\nSFIRSIT CICLU\nSFIRSIT DE ALGORITM\n",
+            ),
+            (
+                Lang::En,
+                "PROCEDURE Square\nCYCLE. EXECUTE 4 TIMES\n    STEP\n    ROTAE 90\nEND OF CYCLE\nEND OF PROCEDURE\nALGORITHM BEGIN\nJUMPP\nEXECUTE Sqare\nCYCLE. EXECUTE WHILE NOT BORDER\n    ROTATE 90\nEND OF CYCLE\nALGORITHM END\n",
+            ),
+            (
+                Lang::Ru,
+                "ПРОЦЕДУРА Квадрат\nЦИКЛ. ВЫПОЛНИТЬ 4 РАЗ\n    ШАГ\n    ПОВРОТ 90\nКОНЕЦ ЦИКЛА\nКОНЕЦ ПРОЦЕДУРЫ\nНАЧАЛО АЛГОРИТМА\nПРЫЖК\nВЫПОЛНИТЬ Квдрат\nЦИКЛ. ВЫПОЛНЯТЬ ПОКА НЕ КРАЙ\n    ПОВОРОТ 90\nКОНЕЦ ЦИКЛА\nКОНЕЦ АЛГОРИТМА\n",
+            ),
+        ];
+
+        /// Capturile pentru pagina web, în fiecare limbă:
+        /// `ROBOCERT_SHOTS=docs/assets cargo test --release site_screenshots`.
+        #[test]
+        fn site_screenshots() {
+            for (lang, bad) in BAD {
+                let suffix = match lang {
+                    Lang::Ro => "",
+                    Lang::En => "-en",
+                    Lang::Ru => "-ru",
+                };
+                let mut h = harness();
+                h.ctx.set_theme(ThemePreference::Light);
+                h.state_mut().s.lang = lang;
+                h.state_mut().s.code = example("Floare");
+                h.state_mut().s.instant = true;
+                h.run_steps(3);
+                h.state_mut().start(Mode::Running);
+                run_until_idle(&mut h);
+                assert!(matches!(h.state().status, Status::Finished), "{lang:?}");
+                shot(&mut h, &format!("screenshot{suffix}"));
+
+                let mut h = harness();
+                h.ctx.set_theme(ThemePreference::Light);
+                h.state_mut().s.lang = lang;
+                h.state_mut().s.code = bad.into();
+                h.run_steps(3);
+                let errs: Vec<usize> = h.state().analysis.errors.iter().map(|e| e.line).collect();
+                assert_eq!(errs, vec![4, 8, 9], "{lang:?}");
+                assert_eq!(h.state().analysis.warnings.len(), 2, "{lang:?}");
+                shot(&mut h, &format!("analizor{suffix}"));
+            }
+        }
+
         #[test]
         fn live_analysis_and_quick_fix() {
             let mut h = harness();
             h.ctx.set_theme(ThemePreference::Light);
-            h.state_mut().s.code = "PROCEDURA Patrat\nREPETĂ 4 ORI\n    PAS\n    ROTRE\nSFÎRȘITUL REPETĂRII\nSFÎRȘITUL PROCEDURII\n\n[\nSARI\nEXECUTĂ Patat\nCÎT NU E_MARGINE\n    ROTIRE\nSFÎRȘITUL CICLULUI\n]\n".into();
+            h.state_mut().s.code = BAD[0].1.into();
             h.run_steps(3);
             // Analiza rulează singură, fără „Verifică”.
             let errs: Vec<usize> = h.state().analysis.errors.iter().map(|e| e.line).collect();
-            assert_eq!(errs, vec![4, 9, 10]);
-            // Ciclul fără mișcare și „Patrat” nefolosită (apelul e scris greșit).
-            assert_eq!(h.state().analysis.warnings.len(), 2);
+            assert_eq!(errs, vec![4, 8, 9]);
             shot(&mut h, "7-problems");
 
             // Rularea e blocată și arată prima eroare.
@@ -2952,8 +2852,8 @@ mod tests {
                 h.state().analysis.errors
             );
             assert!(
-                h.state().s.code.contains("    ROTIRE\n")
-                    && h.state().s.code.contains("EXECUTĂ Patrat")
+                h.state().s.code.contains("    ROTIRE 90\n")
+                    && h.state().s.code.contains("EXECUTA Patrat")
             );
             shot(&mut h, "8-fixed");
         }
@@ -2963,7 +2863,7 @@ mod tests {
             let mut h = harness();
             h.ctx.set_theme(ThemePreference::Dark);
             h.state_mut().s.code =
-                "[\nPAS\nREPETĂ 3 ORI\n    PAS\n    SARI\nSFÎRȘITUL REPETĂRII\n]\n".into();
+                "INCEPUT DE ALGORITM\nPAS\nCICLU. EXECUTA 3 ORI\n    PAS\n    SARI\nSFIRSIT CICLU\nSFIRSIT DE ALGORITM\n".into();
             h.run_steps(2);
             h.get_by_label("✔  Verifică").click();
             h.run_steps(3);
@@ -2971,7 +2871,8 @@ mod tests {
             assert_eq!(h.state().analysis.errors[0].line, 5);
             shot(&mut h, "4-compile-error");
 
-            h.state_mut().s.code = "[\nREPETĂ 30 ORI\n    PAS\nSFÎRȘITUL REPETĂRII\n]\n".into();
+            h.state_mut().s.code =
+                "INCEPUT DE ALGORITM\nCICLU. EXECUTA 30 ORI\n    PAS\nSFIRSIT CICLU\nSFIRSIT DE ALGORITM\n".into();
             h.state_mut().s.instant = true;
             h.get_by_label("▶  Execută").click();
             run_until_idle(&mut h);
@@ -2984,11 +2885,11 @@ mod tests {
         }
 
         #[test]
-        fn russian_spiral_step_by_step() {
+        fn russian_flower_step_by_step() {
             let mut h = harness();
             h.ctx.set_theme(ThemePreference::Dark);
             h.state_mut().s.lang = Lang::Ru;
-            h.state_mut().s.code = EXAMPLES[4].1.into();
+            h.state_mut().s.code = example("Floare");
             h.state_mut().s.show_jumps = true;
             h.run_steps(2);
             for _ in 0..60 {

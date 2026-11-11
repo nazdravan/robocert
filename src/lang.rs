@@ -662,6 +662,7 @@ pub enum BlockKind {
     Condition,
 }
 
+#[derive(Default)]
 pub struct Analysis {
     pub errors: Vec<CompileError>,
     pub warnings: Vec<Warning>,
@@ -1138,7 +1139,25 @@ pub enum TokenClass {
 }
 
 /// Împarte textul în segmente colorate pentru editor (nu dă erori).
+/// Segmentele acoperă tot textul, în ordine; spațiile sunt `Plain`.
 pub fn highlight(src: &str) -> Vec<(Range<usize>, TokenClass)> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    for (r, c) in words_highlight(src) {
+        if r.start > at {
+            out.push((at..r.start, TokenClass::Plain));
+        }
+        at = r.end;
+        out.push((r, c));
+    }
+    if at < src.len() {
+        out.push((at..src.len(), TokenClass::Plain));
+    }
+    out
+}
+
+/// Cuvintele colorate (fără spațiile dintre ele).
+fn words_highlight(src: &str) -> Vec<(Range<usize>, TokenClass)> {
     let mut out = Vec::new();
     for l in lines(src) {
         let text = &src[l.span.clone()];
@@ -1193,6 +1212,20 @@ fn word_ranges(text: &str) -> Vec<(usize, usize)> {
         out.push((s, text.len() - s));
     }
     out
+}
+
+/// Începutul rândului cu SFÎRȘIT DE ALGORITM (octeți), unde se inserează comenzile
+/// când editorul n-are cursor.
+pub fn main_end(src: &str) -> Option<usize> {
+    let mut start = 0;
+    let mut found = None;
+    for raw in src.split('\n') {
+        if parse_line(raw) == Kind::End {
+            found = Some(start);
+        }
+        start += raw.len() + 1;
+    }
+    found
 }
 
 /// Cuvântul este ALTFEL (în oricare limbă).
@@ -1620,5 +1653,24 @@ mod tests {
                 assert!(compile(&main(&format!("{}={c}", kw.color))).is_ok(), "{c}");
             }
         }
+    }
+
+    #[test]
+    fn main_end_is_start_of_end_line() {
+        let src = "НАЧАЛО АЛГОРИТМА\nШАГ\n  КОНЕЦ АЛГОРИТМА\n";
+        assert_eq!(main_end(src), Some(src.find("  КОНЕЦ").unwrap()));
+        assert_eq!(main_end("ШАГ"), None);
+    }
+
+    #[test]
+    fn highlight_covers_whole_text() {
+        let src = "* x\nЦИКЛ. ВЫПОЛНИТЬ 8 РАЗ\n\n  ШАГ  \nбла бла";
+        let h = highlight(src);
+        let mut at = 0;
+        for (r, _) in &h {
+            assert_eq!(r.start, at, "{h:?}");
+            at = r.end;
+        }
+        assert_eq!(at, src.len());
     }
 }

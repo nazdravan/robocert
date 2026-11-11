@@ -1,9 +1,8 @@
 //! Textele interfeței în română, rusă și engleză.
 
 use crate::check::WarningKind;
-use crate::lang::{BlockKind, ErrorKind};
+use crate::lang::{self, ErrorKind, Keywords};
 use crate::vm::RuntimeError;
-use crate::world::Dir;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Lang {
@@ -41,34 +40,16 @@ impl Lang {
     }
 }
 
-/// Cuvintele-cheie folosite la inserarea șabloanelor și în ajutor.
-pub struct Keywords {
-    pub step: &'static str,
-    pub jump: &'static str,
-    pub rotate: &'static str,
-    pub repeat: &'static str,
-    pub times: &'static str,
-    pub end_repeat: &'static str,
-    pub while_: &'static str,
-    pub end_cycle: &'static str,
-    pub if_: &'static str,
-    pub else_: &'static str,
-    pub not: &'static str,
-    pub border: &'static str,
-    pub line: &'static str,
-    pub procedure: &'static str,
-    pub end_procedure: &'static str,
-    pub execute: &'static str,
-    pub name: &'static str,
-}
-
 pub struct Strings {
-    pub kw: Keywords,
+    /// Cuvintele-cheie scrise de butoane și de sugestii.
+    pub kw: &'static Keywords,
     pub title: &'static str,
     pub new: &'static str,
     pub open: &'static str,
     pub save: &'static str,
     pub save_as: &'static str,
+    pub save_picture: &'static str,
+    pub png_files: &'static str,
     pub examples: &'static str,
     pub help: &'static str,
     pub settings: &'static str,
@@ -83,9 +64,14 @@ pub struct Strings {
     pub reset: &'static str,
     pub check: &'static str,
     pub format: &'static str,
+    pub advanced: &'static str,
+    /// Numele culorilor, în ordinea din `Color::ALL`.
+    pub color_names: [&'static str; 16],
     pub speed: &'static str,
     pub instant: &'static str,
     pub field: &'static str,
+    /// „Câmp” din bara de stare.
+    pub field_status: &'static str,
     pub columns: &'static str,
     pub rows: &'static str,
     pub show_jumps: &'static str,
@@ -99,11 +85,15 @@ pub struct Strings {
     pub stopped: &'static str,
     pub no_errors: &'static str,
     pub error_line: &'static str,
-    pub position: &'static str,
-    pub direction: &'static str,
-    pub actions: &'static str,
-    pub lines_drawn: &'static str,
-    pub dirs: [&'static str; 4],
+    pub state_empty: &'static str,
+    pub state_loaded: &'static str,
+    pub state_modified: &'static str,
+    pub state_saved: &'static str,
+    pub total_lines: &'static str,
+    pub current_line: &'static str,
+    pub robot: &'static str,
+    pub line_cond: &'static str,
+    pub border_cond: &'static str,
     pub unsaved_title: &'static str,
     pub unsaved_text: &'static str,
     pub discard: &'static str,
@@ -129,193 +119,195 @@ pub struct Strings {
 }
 
 impl Strings {
-    pub fn dir(&self, d: Dir) -> &'static str {
-        self.dirs[match d {
-            Dir::East => 0,
-            Dir::South => 1,
-            Dir::West => 2,
-            Dir::North => 3,
-        }]
-    }
-
-    fn block_end(&self, b: BlockKind) -> &'static str {
-        match b {
-            BlockKind::Procedure => self.kw.end_procedure,
-            BlockKind::Repeat => self.kw.end_repeat,
-            BlockKind::Cycle => self.kw.end_cycle,
-        }
-    }
-
-    fn block_start(&self, b: BlockKind) -> &'static str {
-        match b {
-            BlockKind::Procedure => self.kw.procedure,
-            BlockKind::Repeat => self.kw.repeat,
-            BlockKind::Cycle => self.kw.while_,
-        }
-    }
-
     pub fn compile_error(&self, lang: Lang, e: &ErrorKind) -> String {
         use ErrorKind::*;
-        let k = &self.kw;
+        let k = self.kw;
         match lang {
             Lang::Ro => match e {
-                UnexpectedToken(t) => format!("„{t}” nu are ce căuta aici"),
-                UnknownWord(t) => format!("Cuvânt necunoscut „{t}”"),
-                UnknownCondition(t) => format!(
-                    "Condiție necunoscută „{t}” (se poate {} sau {})",
+                UnknownCommand(w) => format!("Comandă necunoscută „{w}”"),
+                UnknownCondition(w) => format!(
+                    "Condiție necunoscută „{w}” (se poate {} sau {})",
                     k.border, k.line
                 ),
-                ExpectedCommand => "Aici lipsește o comandă".into(),
-                ExpectedNumber => format!("După {} trebuie un număr", k.repeat),
-                ExpectedName => "Lipsește numele procedurii".into(),
                 ExpectedCondition => format!("Lipsește condiția ({} sau {})", k.border, k.line),
-                MissingEnd(b) => format!(
-                    "„{}” nu este închis cu „{}”",
-                    self.block_start(*b),
-                    self.block_end(*b)
-                ),
-                WrongEnd { expected } => format!("Aici trebuia „{}”", self.block_end(*expected)),
-                StrayEnd => "„SFÎRȘITUL” nu închide niciun bloc".into(),
-                StrayElse => format!(
-                    "„{}” fără „{}” (după {} poate fi o singură comandă)",
-                    k.else_, k.if_, k.if_
-                ),
-                StrayClose => "„]” fără „[”".into(),
-                UnknownProcedure(n) => format!("Procedura „{n}” nu există"),
-                DuplicateProcedure(n) => format!("Procedura „{n}” este definită de două ori"),
-                ProcedureInMain => {
-                    "Procedurile se scriu înainte de programul principal [ … ]".into()
+                UnknownColor(w) if w.is_empty() => {
+                    format!("După {} se scrie =culoare, + sau -", k.color)
                 }
-                CommandOutsideMain => "Comenzile trebuie scrise între [ și ]".into(),
-                MissingMainEnd => "„[” nu este închis cu „]”".into(),
-                UnclosedComment => "Comentariul * … * nu este închis".into(),
-                TextAfterProgram => "Text în plus după programul principal [ … ]".into(),
-                NumberTooLarge => "Numărul este prea mare".into(),
+                UnknownColor(w) => format!("Culoare necunoscută „{w}”"),
+                BadCount => format!(
+                    "Numărul N trebuie să fie întreg și mai mare decât zero: {} N {}",
+                    k.repeat, k.times
+                ),
+                BadAngle => "Rotirea se face doar cu 45 sau 90 de grade".into(),
+                BadProcedureName => {
+                    "Numele procedurii lipsește sau începe cu o cifră".into()
+                }
+                MissingBegin => format!("Nu se găsește începutul algoritmului ({})", k.begin),
+                MissingEnd => format!("Nu se găsește sfârșitul algoritmului ({})", k.end),
+                DuplicateBegin => format!(
+                    "Programul poate avea un singur {} și un singur {}",
+                    k.begin, k.end
+                ),
+                TextAfterEnd => "După sfârșitul algoritmului nu mai pot fi scrise alte comenzi".into(),
+                CommandBeforeBegin => "Până la începutul algoritmului pot fi scrise doar proceduri".into(),
+                ProcedureWithoutEnd => format!("În procedură lipsește comanda {}", k.end_procedure),
+                StrayEndProcedure => format!(
+                    "{} fără {} <nume> înainte",
+                    k.end_procedure, k.procedure
+                ),
+                EndProcedureInMain => format!(
+                    "{} nu poate sta între {} și {}",
+                    k.end_procedure, k.begin, k.end
+                ),
+                ProcedureInMain => format!("Procedurile se scriu înainte de {}", k.begin),
+                DuplicateProcedure(n) => format!("Procedura „{n}” este definită de două ori"),
+                UnknownProcedure(n) => format!("Procedura „{n}” nu există"),
+                StrayEndCycle => format!("{} fără ciclu deschis", k.end_cycle),
+                StrayEndCondition => format!("{} fără condiție deschisă", k.end_if),
+                StrayElse => format!("{} fără {}", k.else_, k.if_),
+                UnclosedCycle => format!("Ciclul nu este închis cu {}", k.end_cycle),
+                UnclosedCondition => format!("Condiția nu este închisă cu {}", k.end_if),
             },
             Lang::Ru => match e {
-                UnexpectedToken(t) => format!("«{t}» здесь не к месту"),
-                UnknownWord(t) => format!("Неизвестное слово «{t}»"),
-                UnknownCondition(t) => format!(
-                    "Неизвестное условие «{t}» (можно {} или {})",
+                UnknownCommand(w) => format!("Неизвестная команда «{w}»"),
+                UnknownCondition(w) => format!(
+                    "Неизвестное условие «{w}» (можно {} или {})",
                     k.border, k.line
                 ),
-                ExpectedCommand => "Здесь не хватает команды".into(),
-                ExpectedNumber => format!("После {} нужно число", k.repeat),
-                ExpectedName => "Не указано имя процедуры".into(),
                 ExpectedCondition => format!("Нет условия ({} или {})", k.border, k.line),
-                MissingEnd(b) => format!(
-                    "«{}» не закрыт словами «{}»",
-                    self.block_start(*b),
-                    self.block_end(*b)
-                ),
-                WrongEnd { expected } => {
-                    format!("Здесь должно быть «{}»", self.block_end(*expected))
+                UnknownColor(w) if w.is_empty() => {
+                    format!("После {} пишется =цвет, + или -", k.color)
                 }
-                StrayEnd => "«КОНЕЦ» не закрывает ни одного блока".into(),
-                StrayElse => format!(
-                    "«{}» без «{}» (после {} может быть только одна команда)",
-                    k.else_, k.if_, k.if_
+                UnknownColor(w) => format!("Неизвестный цвет «{w}»"),
+                BadCount => format!(
+                    "Число N должно быть целым и больше нуля: {} N {}",
+                    k.repeat, k.times
                 ),
-                StrayClose => "«]» без «[»".into(),
-                UnknownProcedure(n) => format!("Процедура «{n}» не найдена"),
+                BadAngle => "Поворот возможен только на 45 или 90 градусов".into(),
+                BadProcedureName => "Имя процедуры не указано или начинается с цифры".into(),
+                MissingBegin => format!("Не найдено начало алгоритма ({})", k.begin),
+                MissingEnd => format!("Не найден конец алгоритма ({})", k.end),
+                DuplicateBegin => format!(
+                    "Программа может иметь только одно {} и один {}",
+                    k.begin, k.end
+                ),
+                TextAfterEnd => "После конца алгоритма ничего не должно быть".into(),
+                CommandBeforeBegin => "До начала алгоритма ничего не должно быть, кроме процедур".into(),
+                ProcedureWithoutEnd => format!("У процедуры нет команды {}", k.end_procedure),
+                StrayEndProcedure => format!(
+                    "{} без команды {} <имя> перед ней",
+                    k.end_procedure, k.procedure
+                ),
+                EndProcedureInMain => format!(
+                    "{} не может находиться между {} и {}",
+                    k.end_procedure, k.begin, k.end
+                ),
+                ProcedureInMain => format!("Процедуры пишутся до команды {}", k.begin),
                 DuplicateProcedure(n) => format!("Процедура «{n}» описана дважды"),
-                ProcedureInMain => "Процедуры пишутся до основной программы [ … ]".into(),
-                CommandOutsideMain => "Команды нужно писать между [ и ]".into(),
-                MissingMainEnd => "«[» не закрыта «]»".into(),
-                UnclosedComment => "Комментарий * … * не закрыт".into(),
-                TextAfterProgram => "Лишний текст после основной программы [ … ]".into(),
-                NumberTooLarge => "Слишком большое число".into(),
+                UnknownProcedure(n) => format!("Процедура «{n}» не найдена"),
+                StrayEndCycle => format!("{} без открытого цикла", k.end_cycle),
+                StrayEndCondition => format!("{} без открытого условия", k.end_if),
+                StrayElse => format!("{} без {}", k.else_, k.if_),
+                UnclosedCycle => format!("Цикл не закрыт командой {}", k.end_cycle),
+                UnclosedCondition => format!("Условие не закрыто командой {}", k.end_if),
             },
             Lang::En => match e {
-                UnexpectedToken(t) => format!("\"{t}\" does not belong here"),
-                UnknownWord(t) => format!("Unknown word \"{t}\""),
-                UnknownCondition(t) => {
-                    format!("Unknown condition \"{t}\" (use {} or {})", k.border, k.line)
+                UnknownCommand(w) => format!("Unknown command \"{w}\""),
+                UnknownCondition(w) => {
+                    format!("Unknown condition \"{w}\" (use {} or {})", k.border, k.line)
                 }
-                ExpectedCommand => "A command is missing here".into(),
-                ExpectedNumber => format!("{} must be followed by a number", k.repeat),
-                ExpectedName => "Missing procedure name".into(),
                 ExpectedCondition => format!("Missing condition ({} or {})", k.border, k.line),
-                MissingEnd(b) => format!(
-                    "\"{}\" is not closed with \"{}\"",
-                    self.block_start(*b),
-                    self.block_end(*b)
+                UnknownColor(w) if w.is_empty() => {
+                    format!("{} must be followed by =color, + or -", k.color)
+                }
+                UnknownColor(w) => format!("Unknown color \"{w}\""),
+                BadCount => format!(
+                    "N must be a whole number greater than zero: {} N {}",
+                    k.repeat, k.times
                 ),
-                WrongEnd { expected } => format!("Expected \"{}\" here", self.block_end(*expected)),
-                StrayEnd => "\"END\" does not close any block".into(),
-                StrayElse => format!(
-                    "\"{}\" without \"{}\" ({} takes a single command)",
-                    k.else_, k.if_, k.if_
+                BadAngle => "The robot turns only by 45 or 90 degrees".into(),
+                BadProcedureName => "The procedure name is missing or starts with a digit".into(),
+                MissingBegin => format!("The algorithm has no beginning ({})", k.begin),
+                MissingEnd => format!("The algorithm has no end ({})", k.end),
+                DuplicateBegin => format!(
+                    "A program has only one {} and one {}",
+                    k.begin, k.end
                 ),
-                StrayClose => "\"]\" without \"[\"".into(),
-                UnknownProcedure(n) => format!("Procedure \"{n}\" does not exist"),
+                TextAfterEnd => "Nothing can stand after the end of the algorithm".into(),
+                CommandBeforeBegin => {
+                    "Only procedures can stand before the beginning of the algorithm".into()
+                }
+                ProcedureWithoutEnd => format!("The procedure has no {}", k.end_procedure),
+                StrayEndProcedure => format!(
+                    "{} without {} <name> before it",
+                    k.end_procedure, k.procedure
+                ),
+                EndProcedureInMain => format!(
+                    "{} cannot stand between {} and {}",
+                    k.end_procedure, k.begin, k.end
+                ),
+                ProcedureInMain => format!("Procedures are written before {}", k.begin),
                 DuplicateProcedure(n) => format!("Procedure \"{n}\" is defined twice"),
-                ProcedureInMain => "Procedures are written before the main program [ … ]".into(),
-                CommandOutsideMain => "Commands must be written between [ and ]".into(),
-                MissingMainEnd => "\"[\" is not closed with \"]\"".into(),
-                UnclosedComment => "Comment * … * is not closed".into(),
-                TextAfterProgram => "Extra text after the main program [ … ]".into(),
-                NumberTooLarge => "Number is too large".into(),
+                UnknownProcedure(n) => format!("Procedure \"{n}\" does not exist"),
+                StrayEndCycle => format!("{} without an open cycle", k.end_cycle),
+                StrayEndCondition => format!("{} without an open condition", k.end_if),
+                StrayElse => format!("{} without {}", k.else_, k.if_),
+                UnclosedCycle => format!("The cycle is not closed with {}", k.end_cycle),
+                UnclosedCondition => format!("The condition is not closed with {}", k.end_if),
             },
         }
     }
 
     pub fn warning(&self, lang: Lang, w: &WarningKind) -> String {
         use WarningKind::*;
-        let k = &self.kw;
+        let k = self.kw;
         match lang {
             Lang::Ro => match w {
                 UnusedProcedure(n) => format!("Procedura „{n}” nu este folosită niciodată"),
-                EmptyBlock => "Blocul nu conține nicio comandă".into(),
-                RepeatZero => format!(
-                    "{} 0 {}: comenzile nu se execută niciodată",
-                    k.repeat, k.times
-                ),
                 LoopWithoutMovement => format!(
-                    "Ciclul {} nu mută robocert și poate rula la nesfârșit",
+                    "Ciclul {} nu mută robotul și poate rula la nesfârșit",
                     k.while_
                 ),
                 EndlessRecursion(n) => {
                     format!("Procedura „{n}” se apelează pe ea însăși fără oprire")
                 }
-                EmptyProgram => "Programul principal nu conține nicio comandă".into(),
+                EmptyProgram => "Algoritmul nu conține nicio comandă".into(),
+                CycleClosedInsideCondition => "Ciclul și condiția se încrucișează: programul rulează ca în Robocert 1.10, dar e greu de urmărit".into(),
             },
             Lang::Ru => match w {
                 UnusedProcedure(n) => format!("Процедура «{n}» нигде не используется"),
-                EmptyBlock => "В блоке нет ни одной команды".into(),
-                RepeatZero => format!("{} 0 {}: команды никогда не выполнятся", k.repeat, k.times),
                 LoopWithoutMovement => format!(
-                    "Цикл {} не двигает кенгуренка и может не закончиться",
+                    "Цикл {} не двигает робота и может не закончиться",
                     k.while_
                 ),
                 EndlessRecursion(n) => format!("Процедура «{n}» вызывает себя без остановки"),
-                EmptyProgram => "В основной программе нет команд".into(),
+                EmptyProgram => "В алгоритме нет команд".into(),
+                CycleClosedInsideCondition => "Цикл и условие пересекаются: программа выполняется как в Робочерте 1.10, но её трудно читать".into(),
             },
             Lang::En => match w {
                 UnusedProcedure(n) => format!("Procedure \"{n}\" is never used"),
-                EmptyBlock => "The block contains no commands".into(),
-                RepeatZero => format!("{} 0 {}: the commands never run", k.repeat, k.times),
                 LoopWithoutMovement => format!(
-                    "The {} loop does not move the kangaroo and may never end",
+                    "The {} cycle does not move the robot and may never end",
                     k.while_
                 ),
                 EndlessRecursion(n) => format!("Procedure \"{n}\" calls itself without stopping"),
-                EmptyProgram => "The main program has no commands".into(),
+                EmptyProgram => "The algorithm has no commands".into(),
+                CycleClosedInsideCondition => "The cycle and the condition overlap: the program runs as in Robocert 1.10, but it is hard to follow".into(),
             },
         }
     }
 
     pub fn runtime_error(&self, lang: Lang, e: RuntimeError) -> &'static str {
         match (lang, e) {
-            (Lang::Ro, RuntimeError::OutOfField) => "Robocert nu poate ieși din câmp!",
+            (Lang::Ro, RuntimeError::OutOfField) => "Robodes nu poate ieși în afara câmpului!",
             (Lang::Ro, RuntimeError::StackOverflow) => {
                 "Stiva este plină (procedura se apelează la nesfârșit)"
             }
-            (Lang::Ru, RuntimeError::OutOfField) => "Кенгуренок не может выйти за край поля!",
+            (Lang::Ru, RuntimeError::OutOfField) => "Робочерт не может выходить за пределы поля!",
             (Lang::Ru, RuntimeError::StackOverflow) => {
                 "Переполнение стека (процедура вызывает себя бесконечно)"
             }
-            (Lang::En, RuntimeError::OutOfField) => "The kangaroo cannot leave the field!",
+            (Lang::En, RuntimeError::OutOfField) => "Robochert cannot leave the field!",
             (Lang::En, RuntimeError::StackOverflow) => {
                 "Stack overflow (a procedure calls itself forever)"
             }
@@ -324,30 +316,14 @@ impl Strings {
 }
 
 pub static RO: Strings = Strings {
-    kw: Keywords {
-        step: "PAS",
-        jump: "SALT",
-        rotate: "ROTIRE",
-        repeat: "REPETĂ",
-        times: "ORI",
-        end_repeat: "SFÎRȘITUL REPETĂRII",
-        while_: "CÎT",
-        end_cycle: "SFÎRȘITUL CICLULUI",
-        if_: "DACĂ",
-        else_: "ALTFEL",
-        not: "NU",
-        border: "E_MARGINE",
-        line: "E_LINIE",
-        procedure: "PROCEDURA",
-        end_procedure: "SFÎRȘITUL PROCEDURII",
-        execute: "EXECUTĂ",
-        name: "Nume",
-    },
+    kw: &lang::RO,
     title: "Robocert",
     new: "Nou",
     open: "Deschide…",
     save: "Salvează",
     save_as: "Salvează ca…",
+    save_picture: "Salvează imaginea…",
+    png_files: "Imagini PNG",
     examples: "Exemple",
     help: "Ajutor",
     settings: "Setări",
@@ -359,32 +335,56 @@ pub static RO: Strings = Strings {
     step_once: "Pas cu pas",
     pause: "Pauză",
     stop: "Stop",
-    reset: "Resetare",
+    reset: "Curăță câmpul",
     check: "Verifică",
     format: "Formatează",
+    advanced: "Arată comenzile avansate",
+    color_names: [
+        "negru",
+        "brun",
+        "verde întunecat",
+        "bej",
+        "albastru întunecat",
+        "violet",
+        "turcoaz",
+        "gri",
+        "argintiu",
+        "roșu",
+        "verde",
+        "galben",
+        "albastru",
+        "liliachiu",
+        "albastru-deschis",
+        "străveziu",
+    ],
     speed: "Viteza",
     instant: "Instant",
     field: "Câmpul",
+    field_status: "Câmp",
     columns: "Coloane",
     rows: "Rânduri",
     show_jumps: "Arată salturile",
     show_grid: "Arată grila",
     program: "Program",
-    untitled: "fără nume",
+    untitled: "Fișier nou",
     ready: "Gata de lucru",
     running: "Se execută…",
     paused: "Pauză",
-    finished: "Executarea completă",
+    finished: "Execuția finisată",
     stopped: "Executarea a fost oprită",
     no_errors: "Programul nu conține erori",
     error_line: "Eroare în rândul",
-    position: "Poziția",
-    direction: "Direcția",
-    actions: "Comenzi executate",
-    lines_drawn: "Linii",
-    dirs: ["→ est", "↓ sud", "← vest", "↑ nord"],
+    state_empty: "Gol",
+    state_loaded: "Încărcat",
+    state_modified: "Modificat",
+    state_saved: "Salvat",
+    total_lines: "Total rânduri",
+    current_line: "Rândul curent",
+    robot: "Robot",
+    line_cond: "Linie",
+    border_cond: "Margine",
     unsaved_title: "Modificări nesalvate",
-    unsaved_text: "Programul are modificări nesalvate. Le salvați?",
+    unsaved_text: "Fișierul nu este salvat. Salvați modificările?",
     discard: "Nu salva",
     cancel: "Anulare",
     file_error: "Nu pot deschide/salva fișierul",
@@ -404,49 +404,55 @@ pub static RO: Strings = Strings {
     help_text: &[
         (
             "Câmpul",
-            "Robocert se mișcă pe nodurile unei grile. La început stă în colțul din stânga-sus și privește spre dreapta.",
+            "Robodes se mișcă pe nodurile unei grile, în opt direcții. La început stă în colțul din stânga-sus și privește spre dreapta.",
         ),
         (
-            "PAS",
-            "Robocert face un pas înainte și lasă o urmă (o linie).",
+            "INCEPUT DE ALGORITM … SFIRSIT DE ALGORITM",
+            "Între ele se scrie algoritmul. Înainte de INCEPUT pot sta doar proceduri.",
         ),
-        ("SALT", "Robocert face un pas înainte fără să lase urmă."),
+        ("PAS", "Robodes face un pas înainte și lasă o linie."),
+        ("SALT", "Robodes face un pas înainte fără să lase linie."),
         (
-            "ROTIRE",
-            "Robocert se rotește cu 90° în sensul acelor ceasornicului.",
+            "ROTIRE 45 / ROTIRE 90",
+            "Robodes se rotește cu 45° sau 90° în sensul acelor ceasornicului.",
         ),
         (
-            "REPETĂ N ORI … SFÎRȘITUL REPETĂRII",
+            "CULOARE=ROSU, CULOARE+, CULOARE-",
+            "Culoarea liniilor: una din cele 16 culori, următoarea sau precedenta. Cu STRAVEZIU, PAS nu lasă linie.",
+        ),
+        (
+            "ANULEAZA / RESTITUIE",
+            "Robodes dispare de pe câmp și reapare. Programul continuă.",
+        ),
+        (
+            "CICLU. EXECUTA N ORI … SFIRSIT CICLU",
             "Repetă comenzile dintre ele de N ori.",
         ),
         (
-            "CÎT [NU] condiție … SFÎRȘITUL CICLULUI",
+            "CICLU. EXECUTA PINA CIND [NU E] condiție … SFIRSIT CICLU",
             "Repetă comenzile cât timp condiția este adevărată.",
         ),
         (
-            "DACĂ [NU] condiție comandă1 ALTFEL comandă2",
-            "Execută comanda1 dacă condiția e adevărată, altfel comanda2 (partea ALTFEL poate lipsi).",
+            "CONDITIA. DACA [NU E] condiție  ATUNCI … ALTFEL … SFIRSIT DACA",
+            "Execută comenzile de după ATUNCI dacă condiția e adevărată, altfel pe cele de după ALTFEL (ALTFEL poate lipsi).",
         ),
         (
-            "E_MARGINE",
-            "Adevărat când robocert stă cu fața spre marginea câmpului.",
+            "MARGINE",
+            "Adevărat când pasul următor ar ieși din câmp.",
         ),
         (
-            "E_LINIE",
-            "Adevărat când în fața robocertui este deja o linie (sau marginea).",
+            "LINIE",
+            "Adevărat când în fața robotului este deja o linie (sau marginea).",
         ),
         (
-            "PROCEDURA Nume … SFÎRȘITUL PROCEDURII",
-            "Definește o procedură. Procedurile se scriu înainte de programul principal.",
+            "PROCEDURA Nume … SFIRSIT PROCEDURA",
+            "Definește o procedură, înainte de INCEPUT DE ALGORITM.",
         ),
-        ("EXECUTĂ Nume", "Execută procedura cu numele dat."),
+        ("EXECUTA Nume", "Execută procedura cu numele dat."),
+        ("* comentariu", "Rândul care începe cu * este ignorat."),
         (
-            "[ … ]",
-            "Programul principal se scrie între paranteze pătrate.",
-        ),
-        (
-            "// comentariu   * comentariu *",
-            "Textul după // până la sfârșitul rândului sau dintre două * este ignorat.",
+            "Regim manual",
+            "Robodes se mișcă din butoane sau cu săgețile; cu „Înregistrează algoritmul” comenzile se scriu în editor.",
         ),
         (
             "Verificare",
@@ -462,34 +468,18 @@ pub static RO: Strings = Strings {
     website: "Pagina web",
     email: "Email",
     source: "Cod sursă",
-    shortcuts: "F5 — execută · F6 — pas cu pas · Esc — stop · F7 — verifică · Ctrl+Shift+F — formatează · Ctrl+S/O/N — fișiere",
+    shortcuts: "F5 — execută · F6 — pas cu pas · Esc — stop · F7 — verifică · Ctrl+Shift+F — formatează · Ctrl+S/O/N/W — fișiere",
 };
 
 pub static RU: Strings = Strings {
-    kw: Keywords {
-        step: "ШАГ",
-        jump: "ПРЫЖОК",
-        rotate: "ПОВОРОТ",
-        repeat: "ПОВТОРИ",
-        times: "РАЗ",
-        end_repeat: "КОНЕЦ ПОВТОРА",
-        while_: "ПОКА",
-        end_cycle: "КОНЕЦ ЦИКЛА",
-        if_: "ЕСЛИ",
-        else_: "ИНАЧЕ",
-        not: "НЕ",
-        border: "КРАЙ",
-        line: "ЛИНИЯ",
-        procedure: "ПРОЦЕДУРА",
-        end_procedure: "КОНЕЦ ПРОЦЕДУРЫ",
-        execute: "ВЫПОЛНИТЬ",
-        name: "Имя",
-    },
-    title: "Кенгуренок",
+    kw: &lang::RU,
+    title: "Робочерт",
     new: "Новый",
     open: "Открыть…",
     save: "Сохранить",
     save_as: "Сохранить как…",
+    save_picture: "Сохранить картинку…",
+    png_files: "Картинки PNG",
     examples: "Примеры",
     help: "Помощь",
     settings: "Настройки",
@@ -501,18 +491,38 @@ pub static RU: Strings = Strings {
     step_once: "По шагам",
     pause: "Пауза",
     stop: "Стоп",
-    reset: "Сброс",
+    reset: "Очистить поле",
     check: "Проверить",
     format: "Форматировать",
+    advanced: "Показывать продвинутые команды",
+    color_names: [
+        "чёрный",
+        "коричневый",
+        "тёмно-зелёный",
+        "бежевый",
+        "тёмно-синий",
+        "фиолетовый",
+        "бирюзовый",
+        "серый",
+        "серебряный",
+        "красный",
+        "зелёный",
+        "жёлтый",
+        "синий",
+        "сиреневый",
+        "голубой",
+        "прозрачный",
+    ],
     speed: "Скорость",
     instant: "Мгновенно",
     field: "Поле",
+    field_status: "Поле",
     columns: "Столбцы",
     rows: "Строки",
     show_jumps: "Показывать прыжки",
     show_grid: "Показывать сетку",
     program: "Программа",
-    untitled: "без имени",
+    untitled: "Новый файл",
     ready: "Готов к работе",
     running: "Выполняется…",
     paused: "Пауза",
@@ -520,17 +530,21 @@ pub static RU: Strings = Strings {
     stopped: "Выполнение остановлено",
     no_errors: "Программа не содержит ошибок",
     error_line: "Ошибка в строке",
-    position: "Позиция",
-    direction: "Направление",
-    actions: "Выполнено команд",
-    lines_drawn: "Линии",
-    dirs: ["→ восток", "↓ юг", "← запад", "↑ север"],
+    state_empty: "Пустой",
+    state_loaded: "Загружен",
+    state_modified: "Изменен",
+    state_saved: "Сохранен",
+    total_lines: "Всего строк",
+    current_line: "Текущая строка",
+    robot: "Робот",
+    line_cond: "Линия",
+    border_cond: "Край",
     unsaved_title: "Несохранённые изменения",
-    unsaved_text: "В программе есть несохранённые изменения. Сохранить?",
+    unsaved_text: "Файл не сохранён. Сохранить изменения?",
     discard: "Не сохранять",
     cancel: "Отмена",
     file_error: "Не удалось открыть/сохранить файл",
-    rbc_files: "Программы Кенгуренка",
+    rbc_files: "Программы Робочерта",
     problems: "Проблемы",
     no_problems: "Проблем не найдено",
     live_check: "Проверять программу во время набора",
@@ -546,83 +560,79 @@ pub static RU: Strings = Strings {
     help_text: &[
         (
             "Поле",
-            "Кенгуренок движется по узлам сетки. Вначале он стоит в левом верхнем углу и смотрит вправо.",
+            "Робочерт ходит по узлам сетки в восьми направлениях. Сначала он стоит в левом верхнем углу и смотрит вправо.",
         ),
         (
-            "ШАГ",
-            "Кенгуренок делает шаг вперёд и оставляет след (линию).",
+            "НАЧАЛО АЛГОРИТМА … КОНЕЦ АЛГОРИТМА",
+            "Между ними пишется алгоритм. До НАЧАЛА могут стоять только процедуры.",
         ),
-        ("ПРЫЖОК", "Кенгуренок делает шаг вперёд, не оставляя следа."),
+        ("ШАГ", "Робочерт делает шаг вперёд и оставляет линию."),
+        ("ПРЫЖОК", "Робочерт делает шаг вперёд без линии."),
         (
-            "ПОВОРОТ",
-            "Кенгуренок поворачивается на 90° по часовой стрелке.",
+            "ПОВОРОТ 45 / ПОВОРОТ 90",
+            "Робочерт поворачивается на 45° или 90° по часовой стрелке.",
         ),
-        ("ПОВТОРИ N РАЗ … КОНЕЦ ПОВТОРА", "Повторяет команды N раз."),
         (
-            "ПОКА [НЕ] условие … КОНЕЦ ЦИКЛА",
+            "ЦВЕТ=КРАСНЫЙ, ЦВЕТ+, ЦВЕТ-",
+            "Цвет линий: один из 16 цветов, следующий или предыдущий. С ПРОЗРАЧНЫМ цветом ШАГ не оставляет линии.",
+        ),
+        (
+            "УНИЧТОЖИТЬ / ВОССТАНОВИТЬ",
+            "Робочерт исчезает с поля и появляется снова. Программа продолжается.",
+        ),
+        (
+            "ЦИКЛ. ВЫПОЛНИТЬ N РАЗ … КОНЕЦ ЦИКЛА",
+            "Повторяет команды N раз.",
+        ),
+        (
+            "ЦИКЛ. ВЫПОЛНЯТЬ ПОКА [НЕ] условие … КОНЕЦ ЦИКЛА",
             "Повторяет команды, пока условие истинно.",
         ),
         (
-            "ЕСЛИ [НЕ] условие команда1 ИНАЧЕ команда2",
-            "Выполняет команду1, если условие истинно, иначе команду2 (ИНАЧЕ можно не писать).",
+            "УСЛОВИЕ. ЕСЛИ [НЕ] условие  ТОГДА … ИНАЧЕ … КОНЕЦ УСЛОВИЯ",
+            "Выполняет команды после ТОГДА, если условие истинно, иначе — после ИНАЧЕ (ИНАЧЕ можно не писать).",
         ),
-        ("КРАЙ", "Истинно, когда кенгуренок смотрит на край поля."),
+        ("КРАЙ", "Истинно, когда следующий шаг выведет за поле."),
         (
             "ЛИНИЯ",
-            "Истинно, когда впереди уже есть линия (или край поля).",
+            "Истинно, когда перед роботом уже есть линия (или край поля).",
         ),
         (
             "ПРОЦЕДУРА Имя … КОНЕЦ ПРОЦЕДУРЫ",
-            "Описание процедуры. Процедуры пишутся до основной программы.",
+            "Описывает процедуру, до НАЧАЛА АЛГОРИТМА.",
         ),
-        ("ВЫПОЛНИТЬ Имя", "Выполняет процедуру с данным именем."),
-        ("[ … ]", "Основная программа пишется в квадратных скобках."),
+        ("ВЫПОЛНИТЬ Имя", "Выполняет процедуру с этим именем."),
+        ("* комментарий", "Строка, начинающаяся с *, не выполняется."),
         (
-            "// комментарий   * комментарий *",
-            "Текст после // до конца строки или между двумя * пропускается.",
+            "Ручной режим",
+            "Робочерт двигается кнопками или стрелками; с «Записывать алгоритм» команды пишутся в редактор.",
         ),
         (
             "Проверка",
-            "Программа проверяется во время набора: ошибки подчёркнуты красным, предупреждения — жёлтым. В списке «Проблемы» видны все ошибки; щелчок переходит к строке, а «Исправить» заменяет неверное слово.",
+            "Программа проверяется во время набора: ошибки подчёркнуты красным, предупреждения — жёлтым. Список «Проблемы» показывает все ошибки; щелчок ведёт к строке, а «Исправить» заменяет слово с ошибкой.",
         ),
         (
             "Язык",
             "Ключевые слова можно писать по-русски, по-румынски или по-английски, большими или маленькими буквами.",
         ),
     ],
-    about: "Кенгуренок — среда для изучения алгоритмов.",
+    about: "Робочерт — среда для обучения алгоритмам.",
     author: "Автор",
     website: "Сайт",
     email: "Почта",
     source: "Исходный код",
-    shortcuts: "F5 — выполнить · F6 — по шагам · Esc — стоп · F7 — проверить · Ctrl+Shift+F — форматировать · Ctrl+S/O/N — файлы",
+    shortcuts: "F5 — выполнить · F6 — по шагам · Esc — стоп · F7 — проверить · Ctrl+Shift+F — форматировать · Ctrl+S/O/N/W — файлы",
 };
 
 pub static EN: Strings = Strings {
-    kw: Keywords {
-        step: "STEP",
-        jump: "JUMP",
-        rotate: "ROTATE",
-        repeat: "REPEAT",
-        times: "TIMES",
-        end_repeat: "END REPEAT",
-        while_: "WHILE",
-        end_cycle: "END CYCLE",
-        if_: "IF",
-        else_: "ELSE",
-        not: "NOT",
-        border: "IS_BORDER",
-        line: "IS_LINE",
-        procedure: "PROCEDURE",
-        end_procedure: "END PROCEDURE",
-        execute: "EXECUTE",
-        name: "Name",
-    },
-    title: "Kangaroo",
+    kw: &lang::EN,
+    title: "Robocert",
     new: "New",
     open: "Open…",
     save: "Save",
     save_as: "Save as…",
+    save_picture: "Save picture…",
+    png_files: "PNG images",
     examples: "Examples",
     help: "Help",
     settings: "Settings",
@@ -631,21 +641,41 @@ pub static EN: Strings = Strings {
     theme_light: "Light",
     theme_dark: "Dark",
     run: "Run",
-    step_once: "Step by step",
+    step_once: "Step",
     pause: "Pause",
     stop: "Stop",
-    reset: "Reset",
+    reset: "Clear field",
     check: "Check",
     format: "Format",
+    advanced: "Show advanced commands",
+    color_names: [
+        "black",
+        "maroon",
+        "green",
+        "olive",
+        "navy",
+        "purple",
+        "teal",
+        "gray",
+        "silver",
+        "red",
+        "lime",
+        "yellow",
+        "blue",
+        "fuchsia",
+        "aqua",
+        "transparent",
+    ],
     speed: "Speed",
     instant: "Instant",
     field: "Field",
+    field_status: "Field",
     columns: "Columns",
     rows: "Rows",
     show_jumps: "Show jumps",
     show_grid: "Show grid",
     program: "Program",
-    untitled: "untitled",
+    untitled: "New file",
     ready: "Ready",
     running: "Running…",
     paused: "Paused",
@@ -653,17 +683,21 @@ pub static EN: Strings = Strings {
     stopped: "Execution stopped",
     no_errors: "The program has no errors",
     error_line: "Error on line",
-    position: "Position",
-    direction: "Direction",
-    actions: "Commands executed",
-    lines_drawn: "Lines",
-    dirs: ["→ east", "↓ south", "← west", "↑ north"],
+    state_empty: "Empty",
+    state_loaded: "Loaded",
+    state_modified: "Modified",
+    state_saved: "Saved",
+    total_lines: "Lines total",
+    current_line: "Current line",
+    robot: "Robot",
+    line_cond: "Line",
+    border_cond: "Border",
     unsaved_title: "Unsaved changes",
-    unsaved_text: "The program has unsaved changes. Save them?",
+    unsaved_text: "The file is not saved. Save the changes?",
     discard: "Don't save",
     cancel: "Cancel",
     file_error: "Could not open/save the file",
-    rbc_files: "Kangaroo programs",
+    rbc_files: "Robocert programs",
     problems: "Problems",
     no_problems: "No problems found",
     live_check: "Check the program while I type",
@@ -679,49 +713,52 @@ pub static EN: Strings = Strings {
     help_text: &[
         (
             "Field",
-            "The kangaroo moves on the nodes of a grid. It starts in the top-left corner, facing right.",
+            "Robochert moves on the nodes of a grid, in eight directions. It starts in the top-left corner, facing right.",
         ),
         (
-            "STEP",
-            "The kangaroo moves one step forward and leaves a trace (a line).",
+            "ALGORITHM BEGIN … ALGORITHM END",
+            "The algorithm is written between them. Only procedures can stand before BEGIN.",
+        ),
+        ("STEP", "Robochert moves one step forward and draws a line."),
+        ("JUMP", "Robochert moves one step forward without a line."),
+        (
+            "ROTATE 45 / ROTATE 90",
+            "Robochert turns 45° or 90° clockwise.",
         ),
         (
-            "JUMP",
-            "The kangaroo moves one step forward without leaving a trace.",
+            "COLOR=RED, COLOR+, COLOR-",
+            "The color of the lines: one of 16 colors, the next or the previous one. With TRANSPARENT, STEP draws nothing.",
         ),
-        ("ROTATE", "The kangaroo turns 90° clockwise."),
         (
-            "REPEAT N TIMES … END REPEAT",
+            "DESTROY / REBUILD",
+            "Robochert disappears from the field and comes back. The program goes on.",
+        ),
+        (
+            "CYCLE. EXECUTE N TIMES … END OF CYCLE",
             "Repeats the commands N times.",
         ),
         (
-            "WHILE [NOT] condition … END CYCLE",
+            "CYCLE. EXECUTE WHILE [NOT] condition … END OF CYCLE",
             "Repeats the commands while the condition is true.",
         ),
         (
-            "IF [NOT] condition command1 ELSE command2",
-            "Runs command1 if the condition is true, otherwise command2 (ELSE is optional).",
+            "CONDITION. IF [NOT] condition  THEN … ELSE … END OF CONDITION",
+            "Runs the commands after THEN if the condition is true, otherwise those after ELSE (ELSE is optional).",
+        ),
+        ("BORDER", "True when the next step would leave the field."),
+        (
+            "LINE",
+            "True when there is already a line (or the border) in front of the robot.",
         ),
         (
-            "IS_BORDER",
-            "True when the kangaroo faces the edge of the field.",
-        ),
-        (
-            "IS_LINE",
-            "True when there is already a line (or the edge) in front of the kangaroo.",
-        ),
-        (
-            "PROCEDURE Name … END PROCEDURE",
-            "Defines a procedure. Procedures are written before the main program.",
+            "PROCEDURE Name … END OF PROCEDURE",
+            "Defines a procedure, before ALGORITHM BEGIN.",
         ),
         ("EXECUTE Name", "Runs the procedure with the given name."),
+        ("* comment", "A line that starts with * is ignored."),
         (
-            "[ … ]",
-            "The main program is written between square brackets.",
-        ),
-        (
-            "// comment   * comment *",
-            "Text after // to the end of the line, or between two *, is ignored.",
+            "Manual mode",
+            "Robochert moves with the buttons or the arrow keys; with \"Record the algorithm\" the commands are written into the editor.",
         ),
         (
             "Checking",
@@ -732,10 +769,71 @@ pub static EN: Strings = Strings {
             "Keywords may be written in English, Romanian or Russian, in upper or lower case.",
         ),
     ],
-    about: "Kangaroo — a learning environment for algorithms.",
+    about: "Robocert — a learning environment for algorithms.",
     author: "Author",
     website: "Website",
     email: "Email",
     source: "Source",
-    shortcuts: "F5 — run · F6 — step · Esc — stop · F7 — check · Ctrl+Shift+F — format · Ctrl+S/O/N — files",
+    shortcuts: "F5 — run · F6 — step · Esc — stop · F7 — check · Ctrl+Shift+F — format · Ctrl+S/O/N/W — files",
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Niciun text nu mai vorbește despre cangur.
+    #[test]
+    fn no_cangur_word_in_ui() {
+        for l in Lang::ALL {
+            let t = l.t();
+            let mut all: Vec<&str> = vec![t.title, t.about, t.rbc_files];
+            for (a, b) in t.help_text {
+                all.push(a);
+                all.push(b);
+            }
+            for s in all {
+                let low = s.to_lowercase();
+                assert!(
+                    !low.contains("cangur") && !low.contains("кенгур") && !low.contains("kangaroo"),
+                    "{s}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn every_error_has_a_message() {
+        use ErrorKind::*;
+        let all = [
+            UnknownCommand("X".into()),
+            UnknownCondition("X".into()),
+            ExpectedCondition,
+            UnknownColor(String::new()),
+            UnknownColor("X".into()),
+            BadCount,
+            BadAngle,
+            BadProcedureName,
+            MissingBegin,
+            MissingEnd,
+            DuplicateBegin,
+            TextAfterEnd,
+            CommandBeforeBegin,
+            ProcedureWithoutEnd,
+            StrayEndProcedure,
+            EndProcedureInMain,
+            ProcedureInMain,
+            DuplicateProcedure("X".into()),
+            UnknownProcedure("X".into()),
+            StrayEndCycle,
+            StrayEndCondition,
+            StrayElse,
+            UnclosedCycle,
+            UnclosedCondition,
+        ];
+        for l in Lang::ALL {
+            for e in &all {
+                assert!(!l.t().compile_error(l, e).is_empty());
+            }
+        }
+    }
+}
