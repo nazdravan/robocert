@@ -61,6 +61,8 @@ pub struct Settings {
     /// Toate tab-urile la ieșire: (cale, text, nesalvat).
     pub tabs: Vec<(Option<PathBuf>, String, bool)>,
     pub active_tab: usize,
+    /// Regimul manual scrie comenzile în editor.
+    pub record: bool,
 }
 
 impl Default for Settings {
@@ -81,6 +83,7 @@ impl Default for Settings {
             dirty: false,
             tabs: Vec::new(),
             active_tab: 0,
+            record: false,
         }
     }
 }
@@ -104,6 +107,10 @@ enum Status {
     /// Prima eroare și numărul total de erori.
     Compile(CompileError, usize),
     Runtime(RuntimeError, usize),
+    /// Regimul manual e pornit.
+    ManualOn,
+    /// O mișcare din regimul manual n-a reușit.
+    Manual(RuntimeError),
     File(String),
 }
 
@@ -323,6 +330,8 @@ pub struct RobocertApp {
     active: usize,
     /// Exemplul deschis în tab-ul activ (numele tab-ului), dacă nu are fișier.
     example: Option<usize>,
+    /// Regimul manual (robotul se mișcă din butoane).
+    manual: bool,
     /// Fișierul a fost salvat în această sesiune (bara de stare: „Salvat”).
     saved: bool,
     updater: app_update::Updater,
@@ -452,6 +461,7 @@ impl RobocertApp {
             tabs: vec![doc::Doc::new("", 1, 1)],
             active: 0,
             example: None,
+            manual: false,
             saved: false,
             updater: app_update::Updater::new(ROBOCERT),
             #[cfg(test)]
@@ -558,6 +568,9 @@ impl RobocertApp {
     }
 
     fn start(&mut self, mode: Mode) -> bool {
+        if self.manual {
+            return false;
+        }
         self.error_line = None;
         let Some(p) = self.compile() else {
             return false;
@@ -1404,6 +1417,8 @@ impl RobocertApp {
                     ),
                 )
             }
+            Status::ManualOn => ("✋", pal.accent, t.manual.into()),
+            Status::Manual(e) => ("✖", pal.err, t.runtime_error(lang, *e).into()),
             Status::Runtime(e, line) => (
                 "✖",
                 pal.err,
@@ -2044,6 +2059,13 @@ impl RobocertApp {
                 self.check();
             }
 
+            if ui
+                .add(egui::Button::selectable(self.manual, format!("✋  {}", t.manual)))
+                .clicked()
+            {
+                self.toggle_manual();
+            }
+
             ui.add_space(10.0);
             let label = ui.label(RichText::new(t.speed).color(pal.muted));
             ui.spacing_mut().slider_width = 90.0;
@@ -2212,6 +2234,7 @@ impl RobocertApp {
 impl eframe::App for RobocertApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.shortcuts(ctx);
+        self.manual_keys(ctx);
         self.refresh_analysis();
         self.drive(ctx);
     }
@@ -2229,6 +2252,7 @@ impl eframe::App for RobocertApp {
             )
             .show(ui, |ui| {
                 self.controls(ui);
+                self.manual_panel(ui);
                 ui.add_space(8.0);
                 self.field(ui);
             });
@@ -2406,6 +2430,7 @@ fn setup_style(ctx: &egui::Context) {
 
 mod doc;
 mod field;
+mod manual;
 mod status;
 
 #[cfg(test)]
@@ -2722,6 +2747,87 @@ mod tests {
             h.run_steps(2);
             assert_eq!(h.state().tab_count(), 1);
             assert_eq!(h.state().s.code, "INCEPUT DE ALGORITM\n\nSFIRSIT DE ALGORITM\n");
+        }
+
+        #[test]
+        fn manual_moves_robot() {
+            let mut h = harness();
+            h.run_steps(2);
+            let code = h.state().s.code.clone();
+            h.get_by_label("✋  Regim manual").click();
+            h.run_steps(2);
+            assert!(h.state().manual);
+            h.get_by_label("↑ PAS").click();
+            h.run_steps(30);
+            assert_eq!(h.state().world.pos, (1, 0));
+            assert_eq!(h.state().world.segments.len(), 1);
+            assert_eq!(h.state().s.code, code, "fără înregistrare editorul nu se schimbă");
+            // Execută e oprit cât e regimul manual pornit.
+            h.get_by_label("▶  Execută").click();
+            h.run_steps(2);
+            assert_eq!(h.state().mode, Mode::Idle);
+            shot(&mut h, "12-manual");
+        }
+
+        #[test]
+        fn manual_records_commands() {
+            let mut h = harness();
+            h.state_mut().s.code = String::new();
+            h.run_steps(2);
+            h.get_by_label("✋  Regim manual").click();
+            h.run_steps(2);
+            h.get_by_label("Înregistrează algoritmul").click();
+            h.run_steps(2);
+            for b in ["↑ PAS", "↻ ROTIRE 90", "↗ SALT", "↻ ROTIRE 45", "↑ PAS"] {
+                h.get_by_label(b).click();
+                h.run_steps(30);
+            }
+            assert_eq!(
+                h.state().s.code,
+                "INCEPUT DE ALGORITM\nPAS\nROTIRE 90\nSALT\nROTIRE 45\nPAS\nSFIRSIT DE ALGORITM\n"
+            );
+            // Programul înregistrat, rulat, ajunge în aceeași stare.
+            let (pos, dir, segs) = {
+                let w = &h.state().world;
+                (w.pos, w.dir, w.segments.len())
+            };
+            let mut vm = crate::vm::Vm::new(lang::compile(&h.state().s.code).unwrap());
+            let mut w = World::new(16, 20);
+            while let crate::vm::Tick::Moved(..) = vm.tick(&mut w, 1000) {}
+            assert_eq!((w.pos, w.dir, w.segments.len()), (pos, dir, segs));
+        }
+
+        #[test]
+        fn manual_out_of_field_shows_error_not_panic() {
+            let mut h = harness();
+            h.run_steps(2);
+            h.state_mut().toggle_manual();
+            h.state_mut().s.record = true;
+            h.run_steps(2);
+            for b in ["↻ ROTIRE 90", "↻ ROTIRE 90", "↻ ROTIRE 90", "↗ SALT"] {
+                h.get_by_label(b).click();
+                h.run_steps(30);
+            }
+            assert_eq!(h.state().world.pos, (0, 0));
+            assert!(matches!(h.state().status, Status::Manual(RuntimeError::OutOfField)));
+            // Pasul greșit nu se înregistrează.
+            assert!(!h.state().s.code.contains("SALT"));
+        }
+
+        #[test]
+        fn manual_arrow_keys() {
+            let mut h = harness();
+            h.run_steps(2);
+            h.state_mut().toggle_manual();
+            h.run_steps(2);
+            h.key_press(Key::ArrowUp);
+            h.run_steps(30);
+            h.key_press(Key::ArrowRight);
+            h.run_steps(30);
+            h.key_press_modifiers(Modifiers::SHIFT, Key::ArrowUp);
+            h.run_steps(30);
+            assert_eq!(h.state().world.pos, (2, 1));
+            assert_eq!(h.state().world.segments.len(), 1);
         }
 
         #[test]
