@@ -58,6 +58,9 @@ pub struct Settings {
     pub code: String,
     pub path: Option<PathBuf>,
     pub dirty: bool,
+    /// Toate tab-urile la ieșire: (cale, text, nesalvat).
+    pub tabs: Vec<(Option<PathBuf>, String, bool)>,
+    pub active_tab: usize,
 }
 
 impl Default for Settings {
@@ -76,6 +79,8 @@ impl Default for Settings {
             code: DEFAULT_PROGRAM.into(),
             path: None,
             dirty: false,
+            tabs: Vec::new(),
+            active_tab: 0,
         }
     }
 }
@@ -117,6 +122,7 @@ enum Pending {
     New,
     Open,
     Example(usize),
+    CloseTab(usize),
     Quit,
     Restart,
 }
@@ -311,6 +317,12 @@ pub struct RobocertApp {
     /// `None` până la primul click.
     cursor: Option<Range<usize>>,
     allow_close: bool,
+    /// Tab-urile deschise; cel activ (`active`) ține doar un loc gol, iar
+    /// documentul lui stă în câmpurile de mai sus (vezi `app/doc.rs`).
+    tabs: Vec<doc::Doc>,
+    active: usize,
+    /// Exemplul deschis în tab-ul activ (numele tab-ului), dacă nu are fișier.
+    example: Option<usize>,
     /// Fișierul a fost salvat în această sesiune (bara de stare: „Salvat”).
     saved: bool,
     updater: app_update::Updater,
@@ -437,6 +449,9 @@ impl RobocertApp {
             show_help: false,
             cursor: None,
             allow_close: false,
+            tabs: vec![doc::Doc::new("", 1, 1)],
+            active: 0,
+            example: None,
             saved: false,
             updater: app_update::Updater::new(ROBOCERT),
             #[cfg(test)]
@@ -450,7 +465,11 @@ impl RobocertApp {
             completion: None,
         };
         app.apply_theme(&cc.egui_ctx);
+        let saved = std::mem::take(&mut app.s.tabs);
+        let active = app.s.active_tab;
+        app.restore_tabs(saved, active);
         if let Some(p) = open {
+            app.tab_for(Some(&p), None);
             app.load_file(&p);
         }
         app
@@ -690,14 +709,7 @@ impl RobocertApp {
     // --------------------------------------------------------- fișiere ---
 
     fn file_name(&self) -> String {
-        self.s
-            .path
-            .as_ref()
-            .and_then(|p| p.file_name())
-            .map_or_else(
-                || self.t().untitled.to_string(),
-                |n| n.to_string_lossy().into_owned(),
-            )
+        self.tab_label(self.active)
     }
 
     fn load_file(&mut self, path: &Path) {
@@ -705,6 +717,7 @@ impl RobocertApp {
             Ok(bytes) => {
                 self.s.code = rbc::read(&bytes);
                 self.saved = false;
+                self.example = None;
                 self.scroll_top = true;
                 self.cursor = None;
                 self.s.path = Some(path.to_path_buf());
@@ -767,7 +780,28 @@ impl RobocertApp {
     }
 
     fn request(&mut self, p: Pending, ctx: &egui::Context) {
-        if self.s.dirty {
+        let ask = match p {
+            // Fișierele noi se deschid în alt tab: nimic nu se pierde.
+            Pending::New | Pending::Open | Pending::Example(_) => false,
+            Pending::CloseTab(i) => {
+                if self.tab_dirty(i) {
+                    // Dialogul salvează tab-ul activ, deci îl aducem în față.
+                    self.switch_tab(i);
+                    true
+                } else {
+                    false
+                }
+            }
+            Pending::Quit | Pending::Restart => {
+                if let Some(i) = (0..self.tab_count()).find(|&i| self.tab_dirty(i)) {
+                    self.switch_tab(i);
+                    true
+                } else {
+                    false
+                }
+            }
+        };
+        if ask {
             self.pending = Some(p);
         } else {
             self.perform(p, ctx);
@@ -776,23 +810,23 @@ impl RobocertApp {
 
     fn perform(&mut self, p: Pending, ctx: &egui::Context) {
         match p {
-            Pending::New => {
-                self.s.code = "[\n\n]\n".into();
-                self.scroll_top = true;
-                self.s.path = None;
-                self.s.dirty = false;
-                self.cursor = Some(2..2);
-                self.reset();
-            }
+            Pending::New => self.new_tab(),
             Pending::Open => {
                 if let Some(path) = rfd::FileDialog::new()
                     .add_filter(self.t().rbc_files, &["rbc", "txt"])
                     .pick_file()
                 {
+                    self.tab_for(Some(&path), None);
                     self.load_file(&path);
                 }
             }
+            Pending::CloseTab(i) => self.close_tab(i),
             Pending::Example(i) => {
+                self.tab_for(None, Some(i));
+                if self.example == Some(i) && self.s.path.is_none() && !self.s.code.is_empty() {
+                    return;
+                }
+                self.example = Some(i);
                 self.s.code = rbc::read(EXAMPLES[i].1);
                 self.saved = false;
                 self.scroll_top = true;
@@ -800,6 +834,10 @@ impl RobocertApp {
                 self.s.path = None;
                 self.s.dirty = false;
                 self.reset();
+            }
+            Pending::Quit if (0..self.tab_count()).any(|i| self.tab_dirty(i)) => {
+                // Mai sunt tab-uri nesalvate: întrebăm și pentru ele, pe rând.
+                self.request(Pending::Quit, ctx);
             }
             Pending::Quit => {
                 self.allow_close = true;
@@ -1144,6 +1182,9 @@ impl RobocertApp {
         }
         if shortcut(Key::N) {
             self.request(Pending::New, ctx);
+        }
+        if shortcut(Key::W) {
+            self.request(Pending::CloseTab(self.active), ctx);
         }
         let format = KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::SHIFT, Key::F);
         if ctx.input_mut(|i| i.consume_shortcut(&format)) && self.mode == Mode::Idle {
@@ -1540,6 +1581,9 @@ impl RobocertApp {
                 });
                 ui.add_space(8.0);
                 self.problems_panel(ui, &pal);
+                egui::Panel::bottom("tab_strip")
+                    .frame(egui::Frame::new().inner_margin(Margin::symmetric(0, 4)))
+                    .show(ui, |ui| self.tab_strip(ui));
 
                 let frame_fill = if ui.visuals().dark_mode {
                     Color32::from_rgb(0x17, 0x1A, 0x20)
@@ -2198,7 +2242,10 @@ impl eframe::App for RobocertApp {
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        self.s.tabs = self.tabs_for_storage();
+        self.s.active_tab = self.active;
         eframe::set_value(storage, STORAGE_KEY, &self.s);
+        self.s.tabs.clear();
     }
 }
 
@@ -2357,6 +2404,7 @@ fn setup_style(ctx: &egui::Context) {
     });
 }
 
+mod doc;
 mod field;
 mod status;
 
@@ -2577,6 +2625,102 @@ mod tests {
             let bytes = std::fs::read(&path).unwrap();
             assert!(bytes.starts_with(b"\x89PNG"));
             std::fs::remove_dir_all(dir).unwrap();
+        }
+
+        fn open_example(h: &mut Harness<'_, RobocertApp>, i: usize) {
+            let ctx = h.ctx.clone();
+            h.state_mut().request(Pending::Example(i), &ctx);
+            h.run_steps(2);
+        }
+
+        #[test]
+        fn opening_second_file_adds_tab() {
+            let mut h = harness();
+            h.run_steps(2);
+            assert_eq!(h.state().tab_count(), 1);
+            // Primul exemplu înlocuiește programul neatins de la pornire.
+            open_example(&mut h, 0);
+            assert_eq!(h.state().tab_count(), 1);
+            open_example(&mut h, 1);
+            assert_eq!(h.state().tab_count(), 2);
+            assert_eq!(h.state().active, 1);
+            assert_eq!(h.state().s.code, rbc::read(EXAMPLES[1].1));
+            assert_eq!(h.state().file_name(), EXAMPLES[1].0);
+            // Tab-urile se văd sub editor, cu numele exemplelor.
+            h.get_by_label(EXAMPLES[0].0);
+            h.get_by_label(EXAMPLES[1].0);
+            // Același exemplu deschis a doua oară activează tab-ul existent.
+            open_example(&mut h, 0);
+            assert_eq!(h.state().tab_count(), 2);
+            assert_eq!(h.state().active, 0);
+        }
+
+        #[test]
+        fn tabs_keep_their_own_field() {
+            let mut h = harness();
+            h.state_mut().s.instant = true;
+            open_example(&mut h, 0);
+            h.state_mut().start(Mode::Running);
+            run_until_idle(&mut h);
+            assert_eq!(h.state().world.segments.len(), 196);
+            open_example(&mut h, 2);
+            assert!(h.state().world.segments.is_empty());
+            h.get_by_label(EXAMPLES[0].0).click();
+            h.run_steps(2);
+            assert_eq!(h.state().active, 0);
+            assert_eq!(h.state().world.segments.len(), 196);
+            assert_eq!(h.state().s.code, rbc::read(EXAMPLES[0].1));
+            shot(&mut h, "11-tabs");
+        }
+
+        #[test]
+        fn running_tab_pauses_when_switching() {
+            let mut h = harness();
+            open_example(&mut h, 0);
+            h.state_mut().start(Mode::Running);
+            h.run_steps(5);
+            open_example(&mut h, 1);
+            assert_eq!(h.state().mode, Mode::Idle);
+            h.state_mut().switch_tab(0);
+            h.run_steps(2);
+            assert_eq!(h.state().mode, Mode::Paused);
+        }
+
+        #[test]
+        fn new_button_opens_tab_and_ctrl_w_closes_it() {
+            let mut h = harness();
+            h.run_steps(2);
+            h.get_by_label("🗋  Nou").click();
+            h.run_steps(2);
+            assert_eq!(h.state().tab_count(), 2);
+            assert_eq!(h.state().s.code, "INCEPUT DE ALGORITM\n\nSFIRSIT DE ALGORITM\n");
+            h.key_press_modifiers(Modifiers::COMMAND, Key::W);
+            h.run_steps(2);
+            assert_eq!(h.state().tab_count(), 1);
+            assert_eq!(h.state().s.code, DEFAULT_PROGRAM);
+        }
+
+        #[test]
+        fn closing_modified_tab_asks() {
+            let mut h = harness();
+            h.run_steps(2);
+            h.state_mut().new_tab();
+            h.state_mut().s.code.push_str("PAS\n");
+            h.state_mut().s.dirty = true;
+            h.run_steps(2);
+            let ctx = h.ctx.clone();
+            h.state_mut().request(Pending::CloseTab(1), &ctx);
+            h.run_steps(2);
+            assert!(matches!(h.state().pending, Some(Pending::CloseTab(1))));
+            h.get_by_label("Nu salva").click();
+            h.run_steps(2);
+            assert_eq!(h.state().tab_count(), 1);
+            assert_eq!(h.state().s.code, DEFAULT_PROGRAM);
+            // Ultimul tab nu se închide, ci se golește.
+            h.state_mut().request(Pending::CloseTab(0), &ctx);
+            h.run_steps(2);
+            assert_eq!(h.state().tab_count(), 1);
+            assert_eq!(h.state().s.code, "INCEPUT DE ALGORITM\n\nSFIRSIT DE ALGORITM\n");
         }
 
         #[test]
