@@ -5,7 +5,7 @@
 Modificările importante din fiecare versiune. Numerotarea urmează
 [Semantic Versioning](https://semver.org/lang/ro/).
 
-## [2.0.0] — 2026-11-29
+## [2.0.0] — 2026-11-17
 
 Prima versiune rescrisă în Rust după programul „Robocert” 1.10. Fișierele
 `.rbc` din versiunea veche se deschid și rulează fără modificări, iar

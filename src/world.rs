@@ -205,8 +205,10 @@ pub struct World {
     /// Liniile, în ordinea în care au fost desenate prima dată.
     pub segments: Vec<Segment>,
     index: HashMap<Key, usize>,
-    /// Salturile, pentru a putea fi arătate punctat.
+    /// Salturile, pentru a putea fi arătate punctat (fiecare segment o singură dată:
+    /// un ciclu infinit cu SALT n-ar trebui să umple memoria).
     pub jumps: Vec<((i32, i32), (i32, i32))>,
+    jump_set: std::collections::HashSet<Key>,
     pub step_count: usize,
 }
 
@@ -222,6 +224,7 @@ impl World {
             segments: Vec::new(),
             index: HashMap::new(),
             jumps: Vec::new(),
+            jump_set: std::collections::HashSet::new(),
             step_count: 0,
         }
     }
@@ -259,7 +262,9 @@ impl World {
                 }
                 self.pos = to;
                 if a == Action::Jump {
-                    self.jumps.push((from, to));
+                    if self.jump_set.insert(key(from, to)) {
+                        self.jumps.push((from, to));
+                    }
                 } else if self.color != Color::Transparent {
                     let k = key(from, to);
                     match self.index.get(&k) {

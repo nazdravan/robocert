@@ -1,6 +1,7 @@
 //! Limbajul Robocertului: o comandă pe rând, cuvinte-cheie în română, rusă și
 //! engleză (cu sau fără diacritice), compilat în instrucțiuni pentru `vm.rs`.
 //!
+//! La execuție, SFÎRȘIT CICLU închide ciclul deschis cel mai recent (stiva din `vm.rs`).
 //! Ciclurile și condițiile se potrivesc **prin text**, ca în Robocert 1.10:
 //! `SFIRSIT CICLU` închide ultimul ciclu deschis chiar dacă între ei a rămas
 //! o condiție deschisă (vezi `examples/zigzag2.rbc`).
@@ -633,10 +634,14 @@ pub struct CompileError {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Instr {
     Act(Action),
-    /// Pune un contor nou pe stiva de repetări.
-    PushCount(u32),
-    /// Dacă contorul din vârf e 0 îl scoate și sare la țintă, altfel îl scade.
-    CountDown(usize),
+    /// Începutul unui ciclu cu număr: pune ciclul (cu N repetări) pe stiva de cicluri.
+    LoopCount(u32),
+    /// Începutul unui ciclu „cît timp”: dacă condiția e adevărată pune ciclul pe stivă,
+    /// altfel sare după sfârșitul lui din text.
+    LoopWhile(Cond, usize),
+    /// SFÎRȘIT CICLU: ia ciclul din vârful stivei (ca în Robocert 1.10, nu perechea
+    /// din text) și sare înapoi la începutul lui sau, dacă s-a terminat, merge mai departe.
+    EndLoop,
     Jump(usize),
     /// Sare la țintă dacă condiția este falsă.
     JumpUnless(Cond, usize),
@@ -1057,9 +1062,15 @@ pub fn analyze(src: &str) -> Analysis {
 /// Câte instrucțiuni produce un rând.
 fn size(k: &Kind) -> usize {
     match k {
-        Kind::Act(_) | Kind::Call(..) | Kind::While(_) | Kind::EndCycle | Kind::If(_) | Kind::Else
-        | Kind::EndProc | Kind::End => 1,
-        Kind::Repeat(_) => 2,
+        Kind::Act(_)
+        | Kind::Call(..)
+        | Kind::Repeat(_)
+        | Kind::While(_)
+        | Kind::EndCycle
+        | Kind::If(_)
+        | Kind::Else
+        | Kind::EndProc
+        | Kind::End => 1,
         _ => 0,
     }
 }
@@ -1083,19 +1094,9 @@ fn generate(lines: &[Line], p: &Pairs, names: &HashMap<String, usize>, begin: us
         match &l.kind {
             Kind::Act(a) => emit(Instr::Act(*a)),
             Kind::Call(_, key) => emit(Instr::Call(at[names[key] + 1])),
-            Kind::Repeat(count) => {
-                emit(Instr::PushCount(*count));
-                emit(Instr::CountDown(at[p.cycle_end[&i]] + 1));
-            }
-            Kind::While(c) => emit(Instr::JumpUnless(*c, at[p.cycle_end[&i]] + 1)),
-            Kind::EndCycle => {
-                let s = p.cycle_start[&i];
-                let back = match lines[s].kind {
-                    Kind::Repeat(_) => at[s] + 1,
-                    _ => at[s],
-                };
-                emit(Instr::Jump(back));
-            }
+            Kind::Repeat(count) => emit(Instr::LoopCount(*count)),
+            Kind::While(c) => emit(Instr::LoopWhile(*c, at[p.cycle_end[&i]] + 1)),
+            Kind::EndCycle => emit(Instr::EndLoop),
             Kind::If(c) => {
                 let target = match p.if_else.get(&i) {
                     Some(&e) => at[e] + 1,
@@ -1536,19 +1537,18 @@ mod tests {
 
     #[test]
     fn counted_loop_and_condition_code() {
-        // CICLU de 2 ori cu un PAS: PushCount, CountDown, Act, Jump, Halt.
+        // CICLU de 2 ori cu un PAS: LoopCount, Act, EndLoop, Halt.
         let p = compile(&main("ЦИКЛ. ВЫПОЛНИТЬ 2 РАЗ\nШАГ\nКОНЕЦ ЦИКЛА")).unwrap();
         assert_eq!(
             p.code,
             vec![
-                Instr::PushCount(2),
-                Instr::CountDown(4),
+                Instr::LoopCount(2),
                 Instr::Act(Action::Step),
-                Instr::Jump(1),
+                Instr::EndLoop,
                 Instr::Halt
             ]
         );
-        assert_eq!(p.lines, vec![2, 2, 3, 4, 5]);
+        assert_eq!(p.lines, vec![2, 3, 4, 5]);
         let not_border = Cond { negated: true, kind: CondKind::Border };
         let p = compile(&main("УСЛОВИЕ. ЕСЛИ НЕ КРАЙ\nТОГДА\nШАГ\nИНАЧЕ\nПРЫЖОК\nКОНЕЦ УСЛОВИЯ")).unwrap();
         assert_eq!(

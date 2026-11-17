@@ -479,8 +479,7 @@ impl RobocertApp {
         let active = app.s.active_tab;
         app.restore_tabs(saved, active);
         if let Some(p) = open {
-            app.tab_for(Some(&p), None);
-            app.load_file(&p);
+            app.open_path(&p);
         }
         app
     }
@@ -725,6 +724,17 @@ impl RobocertApp {
         self.tab_label(self.active)
     }
 
+    /// Deschide un fișier în tab-ul potrivit (vezi `tab_for`). Dacă fișierul e deja
+    /// deschis și are modificări nesalvate, doar comută pe el: nu-l recitește de pe disc.
+    fn open_path(&mut self, path: &Path) {
+        let path = path.to_path_buf();
+        self.tab_for(Some(&path), None);
+        if self.s.path.as_ref() == Some(&path) && self.s.dirty {
+            return;
+        }
+        self.load_file(&path);
+    }
+
     fn load_file(&mut self, path: &Path) {
         match std::fs::read(path) {
             Ok(bytes) => {
@@ -829,8 +839,7 @@ impl RobocertApp {
                     .add_filter(self.t().rbc_files, &["rbc", "txt"])
                     .pick_file()
                 {
-                    self.tab_for(Some(&path), None);
-                    self.load_file(&path);
+                    self.open_path(&path);
                 }
             }
             Pending::CloseTab(i) => self.close_tab(i),
@@ -2727,6 +2736,25 @@ mod tests {
             h.run_steps(2);
             assert_eq!(h.state().tab_count(), 1);
             assert_eq!(h.state().s.code, DEFAULT_PROGRAM);
+        }
+
+        #[test]
+        fn reopening_modified_file_keeps_edits() {
+            let dir = std::env::temp_dir().join(format!("robocert-reopen-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let path = dir.join("z.rbc");
+            std::fs::write(&path, lang::to_rbc("INCEPUT DE ALGORITM\nPAS\nSFIRSIT DE ALGORITM")).unwrap();
+            let mut h = harness();
+            h.run_steps(2);
+            h.state_mut().open_path(&path);
+            h.state_mut().s.code.push_str("\nSALT");
+            h.state_mut().s.dirty = true;
+            h.state_mut().new_tab();
+            h.state_mut().open_path(&path);
+            assert_eq!(h.state().tab_count(), 2);
+            assert!(h.state().s.dirty, "modificările nesalvate s-au pierdut");
+            assert!(h.state().s.code.ends_with("SALT"));
+            std::fs::remove_dir_all(dir).unwrap();
         }
 
         #[test]

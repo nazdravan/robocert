@@ -5,7 +5,7 @@
 Notable changes in each version. Versions follow
 [Semantic Versioning](https://semver.org/).
 
-## [2.0.0] — 2026-11-29
+## [2.0.0] — 2026-11-17
 
 The first version rewritten in Rust after the "Robocert" 1.10 program. `.rbc`
 files from the old version open and run unchanged, and programs saved here

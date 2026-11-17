@@ -191,8 +191,8 @@ textele programului:
 - `LINIE` este adevărat și când în față e marginea câmpului, ca la Cangurul;
 - ciclurile și condițiile se potrivesc **prin text**, ca în original: în
   `zigzag2.rbc` un `SFIRSIT CICLU` stă în ramura `ATUNCI` și închide ciclul din
-  afara condiției. Programul rulează la fel; analizorul arată doar un
-  avertisment;
+  afara condiției. La execuție, `SFIRSIT CICLU` închide ciclul deschis cel mai
+  recent. Programul rulează la fel; analizorul arată doar un avertisment;
 - `zigzag2.rbc` iese din câmp lângă colțul din stânga-jos după 191 de linii;
   probabil se oprea cu eroare și în original;
 - `ANULEAZA` face robotul să dispară cu o animație scurtă, iar `RESTITUIE` îl
