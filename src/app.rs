@@ -2647,8 +2647,9 @@ mod tests {
             assert_eq!(h.state().s.code, rbc::read(EXAMPLES[1].1));
             assert_eq!(h.state().file_name(), EXAMPLES[1].0);
             // Tab-urile se văd sub editor, cu numele exemplelor.
-            h.get_by_label(EXAMPLES[0].0);
-            h.get_by_label(EXAMPLES[1].0);
+            assert_eq!(h.query_all_by_label(EXAMPLES[0].0).count(), 1);
+            // Al doilea apare și în tab, și în titlul editorului.
+            assert_eq!(h.query_all_by_label(EXAMPLES[1].0).count(), 2);
             // Același exemplu deschis a doua oară activează tab-ul existent.
             open_example(&mut h, 0);
             assert_eq!(h.state().tab_count(), 2);
