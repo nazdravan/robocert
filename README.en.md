@@ -7,263 +7,98 @@
 <img src="docs/assets/robocert-banner.png" alt="Robocert" />
 
 
-**An environment for students learning algorithms — a program written with simple commands makes the kangaroo hop around the field and draw lines.**
+**A learning environment for algorithms. Pupils write simple commands and the Robochert robot moves on the field in eight directions and draws colored lines.**
 
-[![License](https://img.shields.io/badge/license-GPL--3.0-3b82f6?style=flat-square)](LICENSE)
+[![Licence](https://img.shields.io/badge/licence-GPL--3.0-3b82f6?style=flat-square)](LICENSE)
 [![Rust](https://img.shields.io/badge/Rust-2024-B7410E?style=flat-square&logo=rust&logoColor=white)](Cargo.toml)
 [![egui](https://img.shields.io/badge/UI-egui%20%2F%20eframe-EB8137?style=flat-square)](https://github.com/emilk/egui)
-[![Windows](https://img.shields.io/badge/Windows-7%20%7C%2010%20%7C%2011-0078D6?style=flat-square&logo=windows&logoColor=white)](#windows-7-32-and-64-bit)
+[![Windows](https://img.shields.io/badge/Windows-7%20%7C%2010%20%7C%2011-0078D6?style=flat-square&logo=windows&logoColor=white)](README.md#windows-7-32-și-64-de-biți)
 [![Linux](https://img.shields.io/badge/Linux-AppImage-FCC624?style=flat-square&logo=linux&logoColor=black)](packaging/linux/)
-[![macOS](https://img.shields.io/badge/macOS-Apple%20Silicon%20%7C%20Intel-000000?style=flat-square&logo=apple&logoColor=white)](#macos)
+[![macOS](https://img.shields.io/badge/macOS-Apple%20Silicon%20%7C%20Intel-000000?style=flat-square&logo=apple&logoColor=white)](README.md#macos)
 
-[**Website**](https://nazdravan.github.io/robocert/en/) · [Video (in Romanian)](https://www.youtube.com/watch?v=5MZtBTeV5G8) · [Quick start](#quick-start) · [The language](#the-language) · [Code analyzer](#code-analyzer) · [Changelog](CHANGELOG.en.md) · [Releases](../../releases) · [Issues](../../issues)
+[**Website**](https://nazdravan.github.io/robocert/en/) · [Quick start](#quick-start) · [The language](#the-language) · [The analyzer](#the-analyzer) · [Changes](CHANGELOG.en.md) · [Releases](../../releases) · [Issues](../../issues)
 
 [Română](README.md) · **English** · [Русский](README.ru.md)
-
-<p align="center">
-  <a href="https://www.youtube.com/watch?v=5MZtBTeV5G8"><img src="docs/assets/video.jpg" alt="Video: how to work with Robocert" width="640"></a>
-  <br />
-  <sub>▶ How to work with Robocert, in a few minutes. The video is in Romanian.</sub>
-</p>
 
 </div>
 
 <br />
 
-A **Rust** rewrite of the “Robocert” program (version 2), used in schools in
-Moldova and Romania. `.rbc` files from the old version open and run unchanged.
-*Robocert* is Romanian for “the kangaroo”.
+A **Rust** rewrite of the "Robocert" program ("Робочерт", version 1.10), used
+in schools in Moldova. `.rbc` files from the old version open and run
+unchanged, and programs saved here open in Robocert 1.10 too.
 
-<img src="docs/assets/screenshot-en.png" alt="Robocert: an original example after running" />
+<img src="docs/assets/screenshot-en.png" alt="Robocert: the original example “Flower” after running" />
 
 ## Quick start
 
-Ready-made packages are on the [Releases](../../releases) page:
+Ready-made packages are on the [Releases](../../releases) page: `.msi` and
+portable `.zip` for Windows 10/11 (32 and 64 bit), a portable `.zip` for
+Windows 7 and 8, AppImage, `.deb` and `.tar.gz` for Linux, and a universal
+`.dmg` for macOS. The Romanian [README](README.md#pornire-rapidă) describes
+each one in detail.
 
-```
-robocert-<version>-linux-x86_64.AppImage         # Linux, a single file
-robocert-<version>-linux-x86_64.deb              # Ubuntu / Debian / Mint
-robocert-<version>-linux-x86_64.tar.gz           # Linux, archive
-robocert-<version>-macos-universal.dmg           # macOS (Apple Silicon and Intel)
-robocert-<version>-windows-x64.msi               # Windows 10/11, 64-bit, installer
-robocert-<version>-windows-x86.msi               # Windows 10/11, 32-bit, installer
-robocert-<version>-windows-x64-portable.zip      # Windows 10/11, 64-bit
-robocert-<version>-windows-x86-portable.zip      # Windows 10/11, 32-bit
-robocert-<version>-windows7-x86-portable.zip     # Windows 7, 8, 10, 11 (32- and 64-bit)
-SHA256SUMS.txt                                   # checksums
-```
-
-On each platform:
-
-- **Windows:** the `.msi` installs Robocert into *Program Files* or another
-  folder chosen during setup, with a Start menu shortcut and, if ticked, a
-  desktop shortcut, and `.rbc` files open with a double click. A new version
-  installs into the same folder. For many computers:
-  `msiexec /i robocert-*.msi /qn`, adding `INSTALLFOLDER="D:\Robocert"` for
-  another folder and `DESKTOPSHORTCUT=""` for no desktop shortcut. Without installing: unzip the
-  archive and run `Robocert.exe`;
-- **Linux:** make the AppImage executable and run it
-  (`chmod +x robocert-*.AppImage && ./robocert-*.AppImage`); on Ubuntu / Debian
-  you can install the `.deb` (`sudo apt install ./robocert-*.deb`): Robocert
-  appears in the menu and `.rbc` files open with a double click;
-- **macOS:** open the `.dmg` and drag `Robocert.app` onto *Applications*. It is
-  not signed with an Apple certificate, so on first launch: right-click →
-  *Open* (on macOS 15+: *System Settings → Privacy & Security → Open Anyway*),
-  see [macOS](#macos).
-
-### From source
-
-Install [Rust](https://rustup.rs), then in this folder:
+From source, with [Rust](https://rustup.rs) installed:
 
 ```sh
-cargo run --release                 # start the application
+cargo run --release                 # start the app
 cargo run --release -- program.rbc  # open a file directly
 ```
 
-The executable ends up in `target/release/` (`robocert.exe` on Windows) and can
-be copied to other computers: it needs no other files. On Windows the kangaroo
-icon is embedded in the `.exe` automatically. Rendering uses OpenGL 2.0, so it
-also works on older school lab computers.
-
----
-
-## What's new compared to the original
+## What is new compared to the original
 
 | | |
 |---|---|
-| **Interface** | light and dark theme; interface in Romanian, Russian and English |
-| **Editor** | line numbers, syntax highlighting, buttons that insert commands (STEP, JUMP, REPEAT, WHILE, IF…), suggestions while typing, auto-indent on Enter, formatting |
-| **Running** | smooth animation, the current line highlighted in the editor; step by step, pause, adjustable speed or instant |
-| **Analyzer** | the program is checked as you type, with suggested fixes ([details](#code-analyzer)) |
-| **The field** | adjustable size; jumps can be shown as dotted lines |
+| **Interface** | light and dark theme; the interface in Romanian, Russian and English |
+| **Editor** | line numbers, syntax highlighting, buttons that insert commands, suggestions while typing, auto-indent, formatting |
+| **Execution** | smooth animation, the current line highlighted in the editor; step by step, pause, adjustable speed or instant |
+| **Analyzer** | the program is checked while you type, with suggested fixes |
 | **Languages** | keywords can be written in Romanian, Russian or English, with or without diacritics |
-| **Files** | the program and settings are kept between launches; files open by drag & drop or from the command line |
+| **Files** | the program and the open tabs are kept between runs |
 
----
+What the original had stays: several files in tabs, manual mode (with the
+commands recorded into the editor), saving the field as a picture, the status
+bar with `Line [0/1]` and `Border [0/1]`, the advanced commands panel.
 
 ## The language
 
-Keywords can be written in English, Romanian or Russian (see the
-[table below](#keywords-in-three-languages)); here they are in English.
+A program has procedures (optional), then the algorithm between
+`ALGORITHM BEGIN` and `ALGORITHM END`. One command per line; a line starting
+with `*` is a comment.
 
 | Command | What it does |
 |---|---|
-| `STEP` | one step forward, leaving a trace |
-| `JUMP` | one step forward, without a trace |
-| `ROTATE` | turns 90° clockwise |
-| `REPEAT N TIMES … END REPEAT` | repeats N times |
-| `WHILE [NOT] condition … END CYCLE` | repeats while the condition is true |
-| `IF [NOT] condition command1 ELSE command2` | branching (`ELSE` is optional) |
-| `PROCEDURE Name … END PROCEDURE` | defines a procedure (before the main program) |
+| `STEP` | one step forward, drawing a line in the current color |
+| `JUMP` | one step forward without a line |
+| `ROTATE 45` / `ROTATE 90` | clockwise turn |
+| `COLOR=RED`, `COLOR+`, `COLOR-` | the line color: one of 16, the next or the previous one |
+| `DESTROY` / `REBUILD` | the robot disappears / comes back; the program goes on |
+| `CYCLE. EXECUTE N TIMES` … `END OF CYCLE` | repeat N times |
+| `CYCLE. EXECUTE WHILE [NOT] condition` … `END OF CYCLE` | repeat while the condition holds |
+| `CONDITION. IF [NOT] condition` / `THEN` … `ELSE` … `END OF CONDITION` | branching (`ELSE` is optional) |
+| `PROCEDURE Name` … `END OF PROCEDURE` | defines a procedure (before the algorithm) |
 | `EXECUTE Name` | calls the procedure |
-| `[ … ]` | the main program |
-| `// …` and `* … *` | comments |
 
-Conditions: `IS_BORDER` (the kangaroo faces the edge of the field) and
-`IS_LINE` (there is already a line in front of it, or the edge).
+Conditions: `BORDER` (the next step would leave the field) and `LINE` (there
+is already a line or the border ahead). The robot starts in the top-left
+corner facing right; the field is 16 × 20 cells by default. The full keyword
+table in three languages is in the [Romanian README](README.md#cuvintele-cheie-în-trei-limbi).
 
-The kangaroo starts in the top-left corner, facing right.
+## The analyzer
 
-### Keywords in three languages
+<img src="docs/assets/analizor-en.png" alt="The analyzer with errors and suggestions" />
 
-| Română | English | Русский |
-|---|---|---|
-| `PAS SALT ROTIRE` | `STEP JUMP ROTATE` | `ШАГ ПРЫЖОК ПОВОРОТ` |
-| `REPETĂ ORI` | `REPEAT TIMES` | `ПОВТОРИ РАЗ` |
-| `CÎT` | `WHILE` | `ПОКА` |
-| `DACĂ ATUNCI ALTFEL` | `IF THEN ELSE` | `ЕСЛИ ТОГДА ИНАЧЕ` |
-| `NU` | `NOT` | `НЕ` |
-| `PROCEDURA EXECUTĂ` | `PROCEDURE EXECUTE` | `ПРОЦЕДУРА ВЫПОЛНИТЬ` |
-| `SFÎRȘITUL REPETĂRII / CICLULUI / PROCEDURII` | `END REPEAT / CYCLE / PROCEDURE` | `КОНЕЦ ПОВТОРА / ЦИКЛА / ПРОЦЕДУРЫ` |
-| `E_MARGINE E_LINIE` | `IS_BORDER IS_LINE` | `КРАЙ ЛИНИЯ` |
+The program is analyzed on every change. Misspelled words are underlined, the
+**Problems** list shows every error and warning, and **Fix** replaces a
+misspelled word or procedure name. A program with errors does not run;
+warnings do not block it.
 
-### Keyboard shortcuts
-
-| Key | Action |
-|---|---|
-| **F5** | run / pause |
-| **F6** | step |
-| **Esc** | stop |
-| **F7** | check |
-| **Ctrl+Shift+F** | format (indentation, IF / ELSE on separate lines) |
-| **Ctrl+N / Ctrl+O / Ctrl+S** | new / open / save (⌘ on macOS) |
-
----
-
-## Code analyzer
-
-<img src="docs/assets/analizor-en.png" alt="The code analyzer with errors and suggestions" />
-
-The program is analyzed on every change (this can be turned off in
-*Settings*; then analysis runs with **Check** / F7). The analyzer doesn't stop
-at the first mistake, it finds them all:
-
-- wrong words get a wavy underline (red = error, yellow = warning), and the
-  line gets a marker next to its number; hovering shows the explanation;
-- the **Problems** list under the editor shows all errors and warnings; a
-  click takes the cursor to the word;
-- for misspelled words a fix is suggested (“Did you mean JUMP?”), applied with
-  the **Fix** button — for procedure names too;
-- a program with errors doesn't start; warnings don't block running.
-
-| Kind | What is detected |
-|---|---|
-| **Errors** | unknown words and conditions; `REPEAT` without a number; blocks left open or closed wrongly (`END CYCLE` instead of `END REPEAT`); stray `END`/`ELSE`/`]`; missing command after `IF`; procedures that don't exist or are defined twice; procedures written inside `[ … ]`; text after the main program; unclosed comments |
-| **Warnings** | unused procedures; empty blocks; `REPEAT 0 TIMES`; `WHILE` loops that don't move the kangaroo (may run forever); procedures that call themselves without stopping; empty main program |
-
-### Decisions made where the old behavior was undocumented
-
-- the default field is 20 × 20 cells (changeable in *Settings*); all the
-  original examples fit in it;
-- `IS_LINE` is also true when the edge of the field is in front — otherwise
-  the original “Spirala” (spiral) example wouldn't work;
-- `IF` and `ELSE` are each followed by a single command (which can be a whole
-  `REPEAT` or `WHILE`), as in the old version.
-
----
-
-## Windows 7 (32 and 64-bit)
-
-A normally built `.exe` requires Windows 10+ (a Rust requirement since version
-1.78). For school labs with Windows 7 there is a separate build, made on Linux
-with:
-
-```sh
-packaging/windows7/package.sh   # result: dist/release/robocert-<version>-windows7-x86-portable.zip
-```
-
-The script installs Rust nightly into `.cache/` and downloads what it needs;
-from the system it only needs `curl`, `7z` and the 32-bit MinGW compiler
-(`mingw-w64-gcc` on Arch, `gcc-mingw-w64-i686` on Debian/Ubuntu). The archive
-(~23 MB) runs on Windows 7, 8, 10 and 11, 32- and 64-bit, without installing
-and without extra Windows updates:
-
-- it uses `msvcrt.dll` (present on every Windows 7), not UCRT, which on
-  Windows 7 needs update KB2999226;
-- the `combase.dll` in the archive (3.5 KB) forwards a function that newer
-  Rust libraries look for there, but which on Windows 7 lives in `ole32.dll`;
-  on Windows 8+ it is ignored;
-- the `soft-gl` folder contains Mesa (software OpenGL). If the graphics card
-  has no OpenGL 2.0 driver (“Standard VGA” driver, virtual machines), the
-  program restarts itself with Mesa. Slower, but it works. It can be forced
-  with `Robocert.exe --software-gl`;
-- this build only lacks screen reader support (that library needs
-  Windows 8+). In the code this is the `accessibility` feature, on by default
-  in the other builds.
-
-**Note:** this build was checked statically (every function imported from
-Windows exists in Windows 7), but has not yet been started on a real Windows 7.
-
----
-
-## macOS
-
-The disk image `robocert-<version>-macos-universal.dmg` contains
-`Robocert.app`, a single program for Macs with Apple Silicon (M1…M4) and with
-Intel, from macOS 10.13 up. It can only be built on a Mac (for releases, on the
-GitHub Actions macOS runner):
-
-```sh
-packaging/macos/package.sh   # result: dist/release/robocert-<version>-macos-universal.dmg
-```
-
-The app only has an ad-hoc signature, not one from an Apple Developer
-certificate, so Gatekeeper blocks it on first launch. Open it with
-right-click → *Open*, or once from Terminal:
-
-```sh
-xattr -dr com.apple.quarantine /Applications/Robocert.app
-```
-
-Shortcuts use ⌘ instead of Ctrl. **Note:** this build has not yet been started
-on a real Mac.
-
----
-
-## Code structure
-
-| File | Contents |
-|---|---|
-| `src/lang.rs` | lexer, error-tolerant parser and compiler |
-| `src/check.rs` | semantic analysis: warnings, procedures, suggested fixes |
-| `src/vm.rs` | the virtual machine that executes one action at a time |
-| `src/world.rs` | the field, the kangaroo, the lines |
-| `src/app.rs` | the graphical interface (egui / eframe) |
-| `src/i18n.rs` | interface texts in Romanian, Russian and English |
-| `src/software_gl.rs` | restarting with software OpenGL (Mesa) on Windows |
-| `examples/` | the original examples (converted to UTF-8) |
-| `assets/` | the kangaroo sprites, the logo, fonts; the drawings and icons (including `robocert.icns` for macOS) are generated with `assets/art/make.py`, the banner with `python3 assets/banner.py ROBOCERT -o docs/assets/robocert-banner.png --color "#eb8137"` |
-| `packaging/` | AppImage, `.deb` and archive for Linux, `Robocert.app` (`.dmg`) for macOS, `.msi` and archives for Windows 10/11, the Windows 7 archive |
-
----
-
-## Releases
-
-The version lives in a single place, `Cargo.toml`, and is changed with
-`packaging/version.sh set 3.1.0`. Releases are **automatic**: on a push to
-`main` with a version not yet published, GitHub Actions builds the packages
-for all platforms and publishes the release. A push with the same version only
-runs the tests. Details (in Romanian) in [`docs/releasing.md`](docs/releasing.md).
+Where the old behavior was not documented, it was deduced from the original
+examples: the robot starts at node (0, 0) facing east and turns clockwise;
+cycles and conditions are matched **by text**, as in the original (in
+`zigzag2.rbc` an `END OF CYCLE` inside `THEN` closes the outer cycle);
+`DESTROY` hides the robot with a short animation and the program goes on.
+Details in the [Romanian README](README.md#decizii-luate-acolo-unde-comportamentul-vechi-nu-era-documentat).
 
 ## Tests
 
@@ -271,17 +106,13 @@ runs the tests. Details (in Romanian) in [`docs/releasing.md`](docs/releasing.md
 cargo test
 ```
 
-The tests check the language, running all the original examples and the
-interface: they press the real buttons, without a window. With
-`ROBOCERT_SHOTS=<folder> cargo test` they also save screenshots (the ones in
-`docs/assets/` were made this way).
+The tests check the language, the `.rbc` files, running every original example
+(with the exact number of lines drawn) and the interface, clicking the real
+buttons without a window.
 
-## License
+## Licence
 
-Robocert 3 is free software, distributed under the
+Robocert 2 is free software under the
 [GNU General Public License v3](LICENSE) or, at your option, any later version
-(`GPL-3.0-or-later`). Copyright © 2024 Nicolae Postica.
-
-The bundled fonts (Noto Sans, Fira Code and egui's fonts) and the Rust crates have their own
-licences, listed in [NOTICE](NOTICE). Every package carries `NOTICE`, the font licences and
-`THIRD-PARTY.txt` with the full licence text of each crate.
+(`GPL-3.0-or-later`). Copyright © 2026 Nicolae Postica. Third-party parts are
+listed in [NOTICE](NOTICE).

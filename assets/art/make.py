@@ -3,7 +3,9 @@
 
     python3 assets/art/make.py
 
-Scrie assets/logo.png, assets/robocert.ico și assets/robocert.icns (macOS).
+Scrie assets/logo.png, assets/robocert.ico, assets/robocert.icns (macOS) și,
+pentru pagina de prezentare, assets/art/robot.png și assets/art/robot-off.png
+(robotul „distrus”, estompat).
 Robotul are aceleași forme ca în program (`src/app/field.rs`, `paint_robot`):
 privit de sus, cu două șenile, fața spre direcția de mers și becul în
 culoarea creionului. Se desenează de 4 ori mai mare și se micșorează, pentru
@@ -89,7 +91,21 @@ def logo(px: int) -> Image.Image:
     return img.resize((px, px), Image.LANCZOS)
 
 
+def sprite(px: int, faded: bool) -> Image.Image:
+    """Robotul singur, pe fundal transparent, privind spre dreapta-sus."""
+    n = px * SS
+    img = Image.new("RGBA", (n, n), (0, 0, 0, 0))
+    robot(ImageDraw.Draw(img), n / 2, n / 2, n * 0.78, -45, TRAIL[0])
+    if faded:
+        gray = img.convert("LA").convert("RGBA")
+        gray.putalpha(img.getchannel("A").point(lambda a: a * 45 // 100))
+        img = gray
+    return img.resize((px, px), Image.LANCZOS)
+
+
 def main() -> None:
+    sprite(200, False).save(HERE / "robot.png", optimize=True)
+    sprite(200, True).save(HERE / "robot-off.png", optimize=True)
     logo(256).save(ASSETS / "logo.png", optimize=True)
     sizes = [16, 24, 32, 48, 64, 128, 256]
     logo(256).save(ASSETS / "robocert.ico", sizes=[(s, s) for s in sizes])
