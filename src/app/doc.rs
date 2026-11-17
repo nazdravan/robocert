@@ -86,6 +86,9 @@ impl RobocertApp {
 
     /// Pune documentul activ în tab-ul lui (înainte de comutare).
     fn stash_active(&mut self) {
+        if self.manual {
+            self.toggle_manual();
+        }
         // Un program care rula se oprește pe pauză: elevul nu-l pierde din vedere.
         if self.mode == Mode::Running {
             self.mode = Mode::Paused;

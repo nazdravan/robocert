@@ -65,6 +65,9 @@ pub struct Strings {
     pub reset: &'static str,
     pub check: &'static str,
     pub format: &'static str,
+    pub manual: &'static str,
+    pub manual_hint: &'static str,
+    pub record: &'static str,
     pub advanced: &'static str,
     /// Numele culorilor, în ordinea din `Color::ALL`.
     pub color_names: [&'static str; 16],
@@ -340,6 +343,9 @@ pub static RO: Strings = Strings {
     reset: "Curăță câmpul",
     check: "Verifică",
     format: "Formatează",
+    manual: "Regim manual",
+    manual_hint: "Mișcă robotul:",
+    record: "Înregistrează algoritmul",
     advanced: "Arată comenzile avansate",
     color_names: [
         "negru",
@@ -497,6 +503,9 @@ pub static RU: Strings = Strings {
     reset: "Очистить поле",
     check: "Проверить",
     format: "Форматировать",
+    manual: "Ручной режим",
+    manual_hint: "Двигать робота:",
+    record: "Записывать алгоритм",
     advanced: "Показывать продвинутые команды",
     color_names: [
         "чёрный",
@@ -651,6 +660,9 @@ pub static EN: Strings = Strings {
     reset: "Clear field",
     check: "Check",
     format: "Format",
+    manual: "Manual mode",
+    manual_hint: "Move the robot:",
+    record: "Record the algorithm",
     advanced: "Show advanced commands",
     color_names: [
         "black",
