@@ -7,6 +7,10 @@ use crate::world::{Move, World, WorldError};
 /// Adâncimea maximă a apelurilor de proceduri („Stack-ul este umplut”).
 pub const MAX_CALL_DEPTH: usize = 10_000;
 
+/// Câte cicluri pot fi deschise deodată. Se ajunge aici doar cu cicluri încrucișate
+/// prin text care nu se mai închid; altfel stiva ar crește la nesfârșit.
+pub const MAX_OPEN_LOOPS: usize = 100_000;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RuntimeError {
     OutOfField,
@@ -27,7 +31,10 @@ pub struct Vm {
     program: Program,
     pc: usize,
     calls: Vec<usize>,
-    counts: Vec<u32>,
+    /// Ciclurile deschise: începutul (pc) și repetările rămase (`None` = „cît timp”).
+    loops: Vec<(usize, Option<u32>)>,
+    /// Câte cicluri erau deschise la fiecare apel de procedură.
+    loop_base: Vec<usize>,
     done: bool,
 }
 
@@ -38,7 +45,8 @@ impl Vm {
             program,
             pc,
             calls: Vec::new(),
-            counts: Vec::new(),
+            loops: Vec::new(),
+            loop_base: Vec::new(),
             done: false,
         }
     }
@@ -60,23 +68,41 @@ impl Vm {
                         return self.fail(RuntimeError::OutOfField, line);
                     }
                 },
-                Instr::PushCount(n) => {
-                    self.counts.push(n);
+                Instr::LoopCount(n) => {
+                    if self.loops.len() >= MAX_OPEN_LOOPS {
+                        return self.fail(RuntimeError::StackOverflow, line);
+                    }
+                    self.loops.push((self.pc, Some(n)));
                     self.pc += 1;
                 }
-                Instr::CountDown(end) => match self.counts.last_mut() {
-                    // Fără contor (o săritură prin text a intrat în mijlocul
-                    // ciclului): ciclul se consideră terminat, ca să nu blocăm elevul.
-                    None => self.pc = end,
-                    Some(0) => {
-                        self.counts.pop();
-                        self.pc = end;
-                    }
-                    Some(top) => {
-                        *top -= 1;
+                Instr::LoopWhile(c, exit) => {
+                    if world.check(c) {
+                        if self.loops.len() >= MAX_OPEN_LOOPS {
+                            return self.fail(RuntimeError::StackOverflow, line);
+                        }
+                        self.loops.push((self.pc, None));
                         self.pc += 1;
+                    } else {
+                        self.pc = exit;
                     }
-                },
+                }
+                Instr::EndLoop => {
+                    let base = self.loop_base.last().copied().unwrap_or(0);
+                    // Fără ciclu deschis (o săritură prin text a intrat în corpul
+                    // ciclului): SFÎRȘITUL nu face nimic.
+                    if self.loops.len() <= base {
+                        self.pc += 1;
+                        continue;
+                    }
+                    match self.loops.pop().expect("ciclu deschis") {
+                        (head, None) => self.pc = head,
+                        (head, Some(n)) if n > 1 => {
+                            self.loops.push((head, Some(n - 1)));
+                            self.pc = head + 1;
+                        }
+                        _ => self.pc += 1,
+                    }
+                }
                 Instr::Jump(t) => self.pc = t,
                 Instr::JumpUnless(c, t) => {
                     self.pc = if world.check(c) { self.pc + 1 } else { t };
@@ -86,10 +112,16 @@ impl Vm {
                         return self.fail(RuntimeError::StackOverflow, line);
                     }
                     self.calls.push(self.pc + 1);
+                    self.loop_base.push(self.loops.len());
                     self.pc = t;
                 }
                 Instr::Return => match self.calls.pop() {
-                    Some(back) => self.pc = back,
+                    Some(back) => {
+                        // Ciclurile lăsate deschise în procedură se închid odată cu ea.
+                        let base = self.loop_base.pop().unwrap_or(0);
+                        self.loops.truncate(base);
+                        self.pc = back;
+                    }
                     None => {
                         self.done = true;
                         return Tick::Finished;
@@ -238,4 +270,26 @@ mod tests {
         assert!(a.warnings.iter().any(|w| w.kind == crate::check::WarningKind::CycleClosedInsideCondition), "{:?}", a.warnings);
     }
 
+
+    /// Un ciclu cu număr închis de `КОНЕЦ ЦИКЛА`-ul altui ciclu (încrucișare prin text):
+    /// ca în referință (`ref-sim.py`), `КОНЕЦ ЦИКЛА` închide ciclul din vârful stivei.
+    #[test]
+    fn crossed_counted_loops_finish_like_reference() {
+        let src = "НАЧАЛО АЛГОРИТМА\nЦИКЛ. ВЫПОЛНИТЬ 2 РАЗ\nЦИКЛ. ВЫПОЛНИТЬ 3 РАЗ\nУСЛОВИЕ. ЕСЛИ КРАЙ\nТОГДА\nШАГ\nКОНЕЦ ЦИКЛА\nИНАЧЕ\nПРЫЖОК\nКОНЕЦ УСЛОВИЯ\nПОВОРОТ 90\nКОНЕЦ ЦИКЛА\nКОНЕЦ АЛГОРИТМА";
+        let (w, t) = run(src, 16, 20);
+        assert_eq!(t, Tick::Finished);
+        assert_eq!(w.pos, (0, 1));
+        assert_eq!(w.jumps.len(), 3);
+        assert!(w.segments.is_empty());
+    }
+
+    /// Un ciclu infinit cu SALT nu umple memoria: salturile se țin o singură dată.
+    #[test]
+    fn endless_jumps_stay_bounded() {
+        let src = "НАЧАЛО АЛГОРИТМА\nЦИКЛ. ВЫПОЛНЯТЬ ПОКА НЕ ЛИНИЯ\nПРЫЖОК\nПОВОРОТ 90\nПОВОРОТ 90\nКОНЕЦ ЦИКЛА\nКОНЕЦ АЛГОРИТМА";
+        let mut vm = Vm::new(compile(src).unwrap());
+        let mut world = World::new(16, 20);
+        assert_eq!(run_to_end(&mut vm, &mut world, 200_000), Tick::Busy);
+        assert_eq!(world.jumps.len(), 1);
+    }
 }
