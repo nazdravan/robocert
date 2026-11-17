@@ -660,7 +660,7 @@ impl RobocertApp {
         0.9 * 0.68f64.powf(self.s.speed as f64 - 1.0)
     }
 
-    /// Execută până la următoarea acțiune a robocertui.
+    /// Execută până la următoarea acțiune a robotului.
     fn advance(&mut self, now: f64, animate: bool) {
         let Some(vm) = &mut self.vm else { return };
         let lines_before = self.world.segments.len();
