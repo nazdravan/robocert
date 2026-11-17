@@ -4,8 +4,8 @@
   <mime-type type="application/x-robocert">
     <comment>Robocert program</comment>
     <comment xml:lang="ro">Program Robocert</comment>
-    <comment xml:lang="ru">Программа «Кенгуру»</comment>
-    <sub-class-of type="text/plain"/>
+    <comment xml:lang="ru">Программа Робочерта</comment>
+    <sub-class-of type="text/rtf"/>
     <glob pattern="*.rbc"/>
     <icon name="robocert"/>
   </mime-type>

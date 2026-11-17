@@ -16,7 +16,7 @@
   <?endif?>
 
   <Package Name="Robocert" Manufacturer="nazdravan" Version="$(Version)"
-           UpgradeCode="B8F192C8-B465-4E71-B7C1-A66922A15892" Scope="perMachine" Compressed="yes">
+           UpgradeCode="BB0D6A34-A732-4A60-B6ED-E11198FD8C4A" Scope="perMachine" Compressed="yes">
     <SummaryInformation Description="Robocert - mediu de invatare a algoritmilor" />
     <MajorUpgrade DowngradeErrorMessage="O versiune mai noua a programului Robocert este deja instalata." />
     <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
@@ -42,7 +42,7 @@
           <File Id="MainExe" Source="$(Stage)\Robocert.exe" KeyPath="yes" />
           <!-- Dublu-click pe un fișier .rbc îl deschide în Robocert. -->
           <ProgId Id="Robocert.Program" Description="Program Robocert" Icon="MainExe" IconIndex="0">
-            <Extension Id="rbc" ContentType="text/plain">
+            <Extension Id="rbc" ContentType="application/rtf">
               <Verb Id="open" TargetFile="MainExe" Argument="&quot;%1&quot;" />
             </Extension>
           </ProgId>

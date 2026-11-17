@@ -5,7 +5,7 @@ la fiecare push pe `main`:
 
 - se rulează testele;
 - dacă versiunea din `Cargo.toml` **nu e încă publicată**, se construiesc
-  pachetele pentru toate platformele și se publică release-ul „Cangurul
+  pachetele pentru toate platformele și se publică release-ul „Robocert
   v<versiune>”, cu tag-ul `v<versiune>`, fișierul `SHA256SUMS.txt` și notele
   versiunii din `CHANGELOG.md`, urmate de lista commit-urilor generată de GitHub. Release-ul e creat întâi ca draft, i se urcă toate
   fișierele și abia apoi devine public;
@@ -79,7 +79,7 @@ creează niciun release. Așa se pot încerca pachetele înainte de a mări vers
 
 ## Pagina programului
 
-<https://nazdravan.github.io/cangurul/> (sursa în `site/`) se reconstruiește
+<https://nazdravan.github.io/robocert/> (sursa în `site/`) se reconstruiește
 singură de workflow-ul **Pages** după fiecare rulare reușită a lui Release:
 versiunea, linkurile fișierelor și noutățile vin din ultimul release publicat și
 din `CHANGELOG*.md`. Dacă release-ului îi lipsește un fișier, pagina nu se
@@ -96,15 +96,15 @@ python3 -m http.server -d _site
 
 | Fișier | Pentru | Unde se construiește |
 |---|---|---|
-| `cangurul-<v>-linux-x86_64.AppImage` | Linux pe 64 de biți, un singur fișier executabil | `packaging/linux/appimage.sh`, ubuntu-22.04 |
-| `cangurul-<v>-linux-x86_64.deb` | Ubuntu / Debian / Mint (Ubuntu 22.04+), cu meniu și asocierea fișierelor `.cng` | `packaging/linux/deb.sh`, ubuntu-22.04 |
-| `cangurul-<v>-linux-x86_64.tar.gz` | Linux pe 64 de biți, arhivă simplă | `packaging/linux/package.sh`, ubuntu-22.04 |
-| `cangurul-<v>-macos-universal.dmg` | macOS 10.13+, Apple Silicon și Intel (`Cangurul.app`) | `packaging/macos/package.sh`, macos-latest |
-| `cangurul-<v>-windows-x64.msi` | Windows 10/11 pe 64 de biți, instalator: dosarul ales la instalare, meniul Start, scurtătura de pe desktop (opțională), asocierea fișierelor `.cng`, actualizare peste versiunea veche | `packaging/windows/msi.ps1 -Arch x64` (WiX Toolset v5) |
-| `cangurul-<v>-windows-x86.msi` | Windows 10/11 pe 32 de biți, instalator | `packaging/windows/msi.ps1 -Arch x86` |
-| `cangurul-<v>-windows-x64-portable.zip` | Windows 10/11 pe 64 de biți | `packaging/windows/package.ps1 -Arch x64` |
-| `cangurul-<v>-windows-x86-portable.zip` | Windows 10/11 pe 32 de biți | `packaging/windows/package.ps1 -Arch x86` |
-| `cangurul-<v>-windows7-x86-portable.zip` | Windows 7, 8, 10, 11 (32 și 64 de biți), cu Mesa pentru calculatoarele fără driver video | `packaging/windows7/package.sh`, container Arch Linux |
+| `robocert-<v>-linux-x86_64.AppImage` | Linux pe 64 de biți, un singur fișier executabil | `packaging/linux/appimage.sh`, ubuntu-22.04 |
+| `robocert-<v>-linux-x86_64.deb` | Ubuntu / Debian / Mint (Ubuntu 22.04+), cu meniu și asocierea fișierelor `.rbc` | `packaging/linux/deb.sh`, ubuntu-22.04 |
+| `robocert-<v>-linux-x86_64.tar.gz` | Linux pe 64 de biți, arhivă simplă | `packaging/linux/package.sh`, ubuntu-22.04 |
+| `robocert-<v>-macos-universal.dmg` | macOS 10.13+, Apple Silicon și Intel (`Robocert.app`) | `packaging/macos/package.sh`, macos-latest |
+| `robocert-<v>-windows-x64.msi` | Windows 10/11 pe 64 de biți, instalator: dosarul ales la instalare, meniul Start, scurtătura de pe desktop (opțională), asocierea fișierelor `.rbc`, actualizare peste versiunea veche | `packaging/windows/msi.ps1 -Arch x64` (WiX Toolset v5) |
+| `robocert-<v>-windows-x86.msi` | Windows 10/11 pe 32 de biți, instalator | `packaging/windows/msi.ps1 -Arch x86` |
+| `robocert-<v>-windows-x64-portable.zip` | Windows 10/11 pe 64 de biți | `packaging/windows/package.ps1 -Arch x64` |
+| `robocert-<v>-windows-x86-portable.zip` | Windows 10/11 pe 32 de biți | `packaging/windows/package.ps1 -Arch x86` |
+| `robocert-<v>-windows7-x86-portable.zip` | Windows 7, 8, 10, 11 (32 și 64 de biți), cu Mesa pentru calculatoarele fără driver video | `packaging/windows7/package.sh`, container Arch Linux |
 | `SHA256SUMS.txt` | sumele de control ale fișierelor de mai sus | jobul `release` |
 
 Toate scripturile din `packaging/` pot fi rulate și local (cel pentru macOS
@@ -142,7 +142,7 @@ doar prin `copy_docs` (`packaging/env.sh`; în `package.ps1`, `Copy-Docs`).
   reală cer un cont Apple Developer.
 - `.msi`-ul primește doar partea numerică a versiunii (`3.1.0-rc.1` → `3.1.0`),
   pentru că MSI nu acceptă altceva. `UpgradeCode` din
-  `packaging/windows/cangurul.wxs` nu se schimbă niciodată: după el, un `.msi` nou
+  `packaging/windows/robocert.wxs` nu se schimbă niciodată: după el, un `.msi` nou
   înlocuiește versiunea instalată.
 - `appimagetool` se descarcă la prima rulare în `.cache/` (versiunea
   *continuous*). AppImage-ul conține doar programul; bibliotecile grafice
@@ -159,5 +159,5 @@ doar prin `copy_docs` (`packaging/env.sh`; în `package.ps1`, `Copy-Docs`).
   `SHA256SUMS.txt` (linii `<sumă>  <nume>`) din același release: fără ele nu
   poate alege fișierul și nu poate verifica descărcarea. Numele nu se
   redenumesc, iar tagul rămâne `v<versiune>`. Zip-urile portabile păstrează
-  `LICENSE.txt` lângă `Cangurul.exe`: după el recunoaște programul un dosar
+  `LICENSE.txt` lângă `Robocert.exe`: după el recunoaște programul un dosar
   portabil, iar un exe aflat singur primește doar linkul.
