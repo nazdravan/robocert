@@ -1,7 +1,7 @@
-Robocert 3
-Copyright (C) 2024 Nicolae Postica
+Robocert 2
+Copyright (C) 2026 Nicolae Postica
 
-Robocert 3 este software liber: îl puteți redistribui și modifica în termenii licenței GNU General
+Robocert 2 este software liber: îl puteți redistribui și modifica în termenii licenței GNU General
 Public License, versiunea 3 sau, la alegere, orice versiune ulterioară, publicată de Free Software
 Foundation. Programul este distribuit FĂRĂ NICIO GARANȚIE. Textul complet al licenței este în
 fișierul LICENSE. Componentele terțe incluse au licențele lor, enumerate mai jos.
@@ -14,6 +14,9 @@ This program is distributed in the hope that it will be useful, but WITHOUT ANY 
 even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
 
 Source code: https://github.com/nazdravan/robocert
+
+Robocert 2 este rescris după programul „Robocert” 1.10 (2007). Exemplele din examples/*.rbc
+sunt cele livrate cu Robocert 1.10, neschimbate. Codul pornește de la Cangurul 3, al aceluiași autor.
 
 Third-party material
 --------------------
