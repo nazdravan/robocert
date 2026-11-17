@@ -50,7 +50,7 @@
     <div class="wrap">
       <h1 style="--chars: {{ h1_chars }}">
         <span class="line"><span>{{ hero_title_1 }}</span></span>
-        <span class="line"><span>{{ hero_title_2 }}</span><img class="roo" src="{{ root }}assets/kangaroo.svg" width="100" height="100" alt=""></span>
+        <span class="line"><span>{{ hero_title_2 }}</span><img class="roo" src="{{ root }}assets/robot.png" width="100" height="100" alt=""></span>
       </h1>
       <div class="hero-text">
         <div class="hero-copy">
@@ -64,12 +64,9 @@
           </div>
           <p class="version">{{{ hero_version }}} {{ version }} · {{{ hero_free }}}</p>
         </div>
-        <figure id="video" class="hero-video">
-          <a class="video" href="https://www.youtube.com/watch?v=5MZtBTeV5G8" target="_blank" rel="noopener" aria-label="{{ video_play }}">
-            <img src="{{ root }}assets/video.jpg" width="1280" height="720" alt="">
-            <svg class="play" viewBox="0 0 68 48" width="68" height="48" aria-hidden="true"><path d="M66.52 7.74c-.78-2.93-2.49-5.41-5.42-6.19C55.79.13 34 0 34 0S12.21.13 6.9 1.55C3.97 2.33 2.27 4.81 1.48 7.74.06 13.05 0 24 0 24s.06 10.95 1.48 16.26c.78 2.93 2.49 5.41 5.42 6.19C12.21 47.87 34 48 34 48s21.79-.13 27.1-1.55c2.93-.78 4.64-3.26 5.42-6.19C67.94 34.95 68 24 68 24s-.06-10.95-1.48-16.26z" fill="#f00"/><path d="M45 24 27 14v20z" fill="#fff"/></svg>
-          </a>
-          <figcaption>{{{ video_lead }}}</figcaption>
+        <figure class="hero-video hero-logo">
+          <img src="{{ root }}assets/logo.png" width="256" height="256" alt="{{ logo_alt }}">
+          <figcaption>{{{ logo_caption }}}</figcaption>
         </figure>
       </div>
     </div>
@@ -103,7 +100,7 @@
       <div class="compare-head">
         <h2 data-reveal>{{{ compare_title }}}</h2>
         <p class="section-lead" data-reveal>{{{ compare_lead }}}</p>
-        <img class="roo-tired" src="{{ root }}assets/kangaroo-tired.svg" width="100" height="100" alt="" loading="lazy" data-reveal>
+        <img class="roo-tired" src="{{ root }}assets/robot-off.png" width="100" height="100" alt="" loading="lazy" data-reveal>
       </div>
       <table class="compare-table" data-reveal>
         <thead>
@@ -204,7 +201,6 @@
       <a href="https://github.com/nazdravan/robocert">{{{ footer_source }}}</a>
       <a href="https://github.com/nazdravan/robocert/blob/main/{{ readme_file }}">{{{ footer_docs }}}</a>
       <a href="https://github.com/nazdravan/robocert/blob/main/{{ changelog_file }}">{{{ footer_changelog }}}</a>
-      <a href="https://www.youtube.com/watch?v=5MZtBTeV5G8">{{{ footer_video }}}</a>
       <a href="https://github.com/nazdravan/robocert/issues">{{{ footer_issues }}}</a>
       <a href="https://github.com/nazdravan/robocert/blob/main/LICENSE">{{{ footer_license }}}</a>
     </p>

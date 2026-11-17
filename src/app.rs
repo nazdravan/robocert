@@ -1276,7 +1276,7 @@ impl RobocertApp {
                     if ui.button(t.save_as.to_string()).clicked() {
                         self.save(true);
                     }
-                    if ui.button(format!("🖼  {}", t.save_picture)).clicked() {
+                    if ui.button("🖼").on_hover_text(t.save_picture).clicked() {
                         self.save_picture();
                     }
                     ui.menu_button(format!("📚  {}", t.examples), |ui| {
@@ -2009,7 +2009,7 @@ impl RobocertApp {
         let now = ui.input(|i| i.time);
         // Se rupe pe două rânduri când fereastra e îngustă.
         ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().button_padding = vec2(12.0, 7.0);
+            ui.spacing_mut().button_padding = vec2(9.0, 7.0);
             if self.mode == Mode::Running {
                 let b = egui::Button::new(
                     RichText::new(format!("⏸  {}", t.pause))
@@ -2060,23 +2060,26 @@ impl RobocertApp {
             }
 
             if ui
-                .add(egui::Button::selectable(self.manual, format!("✋  {}", t.manual)))
+                .add(egui::Button::selectable(self.manual, "✋"))
+                .on_hover_text(t.manual)
                 .clicked()
             {
                 self.toggle_manual();
             }
 
-            ui.add_space(10.0);
-            let label = ui.label(RichText::new(t.speed).color(pal.muted));
-            ui.spacing_mut().slider_width = 90.0;
-            let slider = ui.add_enabled(
+            ui.add_space(4.0);
+            // Viteza: un glisor cu iepure / broască țestoasă la capete ar cere fonturi în plus;
+            // eticheta apare la hover, ca să încapă totul pe un rând la 1280 px.
+            ui.label(RichText::new("🐢").color(pal.muted));
+            ui.spacing_mut().slider_width = 70.0;
+            ui.add_enabled(
                 !self.s.instant,
                 egui::Slider::new(&mut self.s.speed, 1.0..=10.0)
                     .step_by(1.0)
                     .show_value(false),
-            );
-            let _ = slider.labelled_by(label.id);
-            ui.toggle_value(&mut self.s.instant, format!("⚡ {}", t.instant));
+            )
+            .on_hover_text(t.speed);
+            ui.toggle_value(&mut self.s.instant, "⚡").on_hover_text(t.instant);
         });
     }
 
@@ -2644,7 +2647,7 @@ mod tests {
             let path = dir.join("camp.png");
             let mut h = harness();
             h.run_steps(2);
-            h.get_by_label("🖼  Salvează imaginea…");
+            h.get_by_label("🖼");
             h.state_mut().world.apply(Action::Step).unwrap();
             assert!(h.state_mut().save_picture_to(&path));
             let bytes = std::fs::read(&path).unwrap();
@@ -2754,7 +2757,7 @@ mod tests {
             let mut h = harness();
             h.run_steps(2);
             let code = h.state().s.code.clone();
-            h.get_by_label("✋  Regim manual").click();
+            h.get_by_label("✋").click();
             h.run_steps(2);
             assert!(h.state().manual);
             h.get_by_label("↑ PAS").click();
@@ -2774,7 +2777,7 @@ mod tests {
             let mut h = harness();
             h.state_mut().s.code = String::new();
             h.run_steps(2);
-            h.get_by_label("✋  Regim manual").click();
+            h.get_by_label("✋").click();
             h.run_steps(2);
             h.get_by_label("Înregistrează algoritmul").click();
             h.run_steps(2);

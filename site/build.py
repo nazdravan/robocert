@@ -142,8 +142,8 @@ IMAGES = {
     **{f"{shot}{SHOT_SUFFIX[lang]}.png": ROOT / f"docs/assets/{shot}{SHOT_SUFFIX[lang]}.png"
        for shot in ("screenshot", "analizor") for lang in LANGS},
     "og.png": ROOT / "docs/assets/robocert-banner.png",
-    "kangaroo.svg": ROOT / "assets/art/east.svg",
-    "kangaroo-tired.svg": ROOT / "assets/art/tired.svg",
+    "robot.png": ROOT / "assets/art/robot.png",
+    "robot-off.png": ROOT / "assets/art/robot-off.png",
 }
 
 

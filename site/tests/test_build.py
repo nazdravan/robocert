@@ -18,10 +18,10 @@ class ChangelogTest(unittest.TestCase):
         md = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
         # Fără versiunile apărute după scrierea testului.
         versions = [x["version"] for x in build.changelog_sections(md, 50)]
-        s = build.changelog_sections(md, versions.index("3.0.2") + 1)[-2:]
-        self.assertEqual([x["version"] for x in s], ["3.0.3", "3.0.2"])
-        self.assertEqual(s[0]["date"], "2026-10-23")
-        self.assertNotIn("[3.0.2]: https://", s[1]["body"])
+        s = build.changelog_sections(md, versions.index("2.0.0") + 1)[-1:]
+        self.assertEqual([x["version"] for x in s], ["2.0.0"])
+        self.assertRegex(s[0]["date"], r"^2026-1[12]-\d\d$")
+        self.assertNotIn("[2.0.0]: https://", s[0]["body"])
 
     def test_fewer_sections_than_requested(self):
         md = "## [1.0.0] — 2026-01-01\n\n- a\n"
@@ -56,7 +56,7 @@ class ReleaseTest(unittest.TestCase):
     def test_release_assets_maps_all_kinds(self):
         a = build.release_assets(release())
         self.assertEqual(set(a), set(build.ASSET_KINDS))
-        self.assertEqual(a["win-x64-msi"]["name"], "robocert-3.0.3-windows-x64.msi")
+        self.assertEqual(a["win-x64-msi"]["name"], "robocert-2.0.0-windows-x64.msi")
         self.assertEqual(a["sha256"]["name"], "SHA256SUMS.txt")
 
     def test_missing_asset_names_the_file(self):
@@ -104,15 +104,15 @@ class BuildTest(unittest.TestCase):
 
     def test_all_assets_linked(self):
         html = self.page("index.html")
-        for name in ("robocert-3.0.3-windows-x64.msi", "robocert-3.0.3-windows7-x86-portable.zip",
-                     "robocert-3.0.3-macos-universal.dmg", "SHA256SUMS.txt"):
-            self.assertIn(f"/download/v3.0.3/{name}", html)
+        for name in ("robocert-2.0.0-windows-x64.msi", "robocert-2.0.0-windows7-x86-portable.zip",
+                     "robocert-2.0.0-macos-universal.dmg", "SHA256SUMS.txt"):
+            self.assertIn(f"/download/v2.0.0/{name}", html)
         self.assertIn("4,2 MB", html)  # .msi x64 din release.json
 
     def test_news_from_changelog_of_each_language(self):
-        self.assertIn("Instalatorul <code>.msi</code> pentru Windows", self.page("index.html"))
-        self.assertIn("Windows <code>.msi</code> installer", self.page("en/index.html"))
-        self.assertIn("23 октября 2026", self.page("ru/index.html"))
+        self.assertIn("Prima versiune rescrisă în Rust", self.page("index.html"))
+        self.assertIn("The first version rewritten in Rust", self.page("en/index.html"))
+        self.assertIn("ноября 2026", self.page("ru/index.html"))
 
     def test_anchors_and_author(self):
         for p in ("index.html", "en/index.html", "ru/index.html"):
@@ -123,13 +123,15 @@ class BuildTest(unittest.TestCase):
             self.assertIn('href="https://github.com/nicolaepostica"', html)
             self.assertNotIn('href="https://github.com/nazdravan"', html)
 
-    def test_video_opens_in_new_tab(self):
+    def test_robot_not_kangaroo(self):
         for p in ("index.html", "en/index.html", "ru/index.html"):
             html = self.page(p)
-            self.assertIn('id="video"', html)
-            self.assertRegex(html, r'<a class="video" href="https://www.youtube.com/watch\?v=5MZtBTeV5G8" target="_blank" rel="noopener"')
-            self.assertNotIn("<iframe", html)
-        self.assertTrue((self.out / "assets" / "video.jpg").exists())
+            self.assertNotIn("youtube", html.lower())
+            self.assertNotIn("kangaroo", html)
+            self.assertIn('assets/robot.png"', html)
+            self.assertIn('assets/robot-off.png"', html)
+        for f in ("robot.png", "robot-off.png"):
+            self.assertTrue((self.out / "assets" / f).exists(), f)
 
     def test_author_portrait_and_email(self):
         for p in ("index.html", "en/index.html", "ru/index.html"):
