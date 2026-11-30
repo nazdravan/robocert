@@ -178,7 +178,7 @@ mod tests {
         run(&crate::rbc::read(&std::fs::read(file).unwrap()), w, h)
     }
 
-    /// Numerele vin dintr-o simulare independentă a exemplelor originale (câmp 16 × 20).
+    /// Numerele vin din simularea de referință `tools/ref-sim.py` (câmp 16 × 20).
     #[test]
     fn examples_match_reference() {
         for (name, segs) in [
@@ -272,7 +272,7 @@ mod tests {
 
 
     /// Un ciclu cu număr închis de `КОНЕЦ ЦИКЛА`-ul altui ciclu (încrucișare prin text):
-    /// ca în simularea de referință, `КОНЕЦ ЦИКЛА` închide ciclul din vârful stivei.
+    /// ca în `tools/ref-sim.py`, `КОНЕЦ ЦИКЛА` închide ciclul din vârful stivei.
     #[test]
     fn crossed_counted_loops_finish_like_reference() {
         let src = "НАЧАЛО АЛГОРИТМА\nЦИКЛ. ВЫПОЛНИТЬ 2 РАЗ\nЦИКЛ. ВЫПОЛНИТЬ 3 РАЗ\nУСЛОВИЕ. ЕСЛИ КРАЙ\nТОГДА\nШАГ\nКОНЕЦ ЦИКЛА\nИНАЧЕ\nПРЫЖОК\nКОНЕЦ УСЛОВИЯ\nПОВОРОТ 90\nКОНЕЦ ЦИКЛА\nКОНЕЦ АЛГОРИТМА";
