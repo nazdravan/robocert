@@ -13,6 +13,7 @@ python3 -m unittest discover -s site/tests   # pagina de prezentare
 node --test 'site/tests/*.test.mjs'
 ROBOCERT_SHOTS=docs/assets cargo test --bin robocert site_screenshots   # capturile din README/site
 python3 assets/art/make.py                   # logo, iconițe, desenele robotului pentru site
+python3 tools/ref-sim.py                     # simularea de referință a exemplelor originale
 ```
 
 ## Ce trebuie știut
@@ -20,7 +21,8 @@ python3 assets/art/make.py                   # logo, iconițe, desenele robotulu
 - Nucleul e bibliotecă (`src/lib.rs`: `world`, `lang`, `check`, `vm`, `rbc`, `picture`);
   interfața (`src/main.rs`, `src/app.rs`, `src/app/`) o folosește.
 - Compatibilitatea cu Robocert 1.10 e regula principală: testul `vm::tests::examples_match_reference`
-  fixează numărul de linii desenate de fiecare exemplu original din `examples/`.
+  fixează numărul de linii desenate de fiecare exemplu original din `examples/`, după
+  simularea independentă `tools/ref-sim.py`.
   Nu schimba numerele ca să treacă un test.
 - Ciclurile și condițiile se potrivesc prin text, nu ca blocuri (vezi `examples/zigzag2.rbc`);
   la execuție, `SFIRSIT CICLU` închide ciclul deschis cel mai recent.
