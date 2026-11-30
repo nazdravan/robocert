@@ -263,6 +263,7 @@ xattr -dr com.apple.quarantine /Applications/Robocert.app
 | `src/app.rs`, `src/app/` | interfața grafică (egui / eframe): câmpul și robotul, tab-urile, regimul manual, bara de stare |
 | `src/i18n.rs` | textele interfeței în română, rusă și engleză |
 | `examples/` | cele 7 exemple originale din Robocert 1.10, neschimbate |
+| `tools/ref-sim.py` | simularea de referință a exemplelor, scrisă separat de program: din ea vin pornirea robotului și numărul de linii verificat de teste |
 | `assets/` | logo-ul și iconițele (generate cu `python3 assets/art/make.py`), fonturile; bannerul cu `python3 assets/banner.py ROBOCERT -o docs/assets/robocert-banner.png --color "#3b82f6"` |
 | `packaging/` | AppImage, `.deb` și arhiva pentru Linux, `Robocert.app` (`.dmg`) pentru macOS, `.msi` și arhivele pentru Windows 10/11, arhiva pentru Windows 7 |
 
