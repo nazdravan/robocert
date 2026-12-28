@@ -5,6 +5,19 @@
 Notable changes in each version. Versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- The robot has been redrawn: a flying robot with eyes, blue arms and two
+  engines whose flames flicker while it moves. The lamp on its back still shows
+  the pen color.
+- When it leaves the field, the robot turns red, with X-shaped eyes and its
+  engines off.
+- In the dark theme the robot has a light outline and is easier to see.
+- A new application icon: the robot's face on a blue background. It stays
+  recognizable at small sizes.
+
 ## [2.0.0] — 2026-11-17
 
 The first version rewritten in Rust after the "Robocert" 1.10 program. `.rbc`

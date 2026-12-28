@@ -5,6 +5,18 @@
 Modificările importante din fiecare versiune. Numerotarea urmează
 [Semantic Versioning](https://semver.org/lang/ro/).
 
+## [Nepublicat]
+
+### Schimbat
+
+- Robotul e desenat din nou: un robot zburător cu ochi, brațe albastre și două
+  motoare cu flăcări, care pâlpâie cât se deplasează. Becul de pe spate arată
+  în continuare culoarea creionului.
+- Când iese din câmp, robotul devine roșu, cu ochii în X și motoarele stinse.
+- Pe tema întunecată, robotul are un contur deschis și se vede mai bine.
+- Iconița aplicației e nouă: fața robotului pe fundal albastru. Se recunoaște și
+  la mărimi mici.
+
 ## [2.0.0] — 2026-11-17
 
 Prima versiune rescrisă în Rust după programul „Robocert” 1.10. Fișierele
