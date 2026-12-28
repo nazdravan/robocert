@@ -5,7 +5,7 @@
 Notable changes in each version. Versions follow
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [2.1.0] — 2026-12-28
 
 ### Changed
 
@@ -17,6 +17,8 @@ Notable changes in each version. Versions follow
 - In the dark theme the robot has a light outline and is easier to see.
 - A new application icon: the robot's face on a blue background. It stays
   recognizable at small sizes.
+- The examples in the menu open in the interface language: the commands, the
+  title and the name in the menu. In Russian they remain exactly the originals.
 
 ## [2.0.0] — 2026-11-17
 
@@ -41,4 +43,5 @@ open in Robocert 1.10 too.
 - The **Check for updates** button in Settings.
 - Packages for Windows (including Windows 7), Linux and macOS.
 
+[2.1.0]: https://github.com/nazdravan/robocert/releases/tag/v2.1.0
 [2.0.0]: https://github.com/nazdravan/robocert/releases/tag/v2.0.0

@@ -195,6 +195,21 @@ mod tests {
         }
     }
 
+    /// Exemplele traduse desenează exact ca originalele.
+    #[test]
+    fn translated_examples_draw_the_same() {
+        for (name, bytes) in crate::EXAMPLES {
+            let src = crate::rbc::read(bytes);
+            let (w, t) = run(&src, 16, 20);
+            for kw in [&crate::lang::RO, &crate::lang::EN, &crate::lang::RU] {
+                let (w2, t2) = run(&crate::lang::translate(&src, kw), 16, 20);
+                assert_eq!(t, t2, "{name}, {}", kw.begin);
+                assert_eq!(w.segments, w2.segments, "{name}, {}", kw.begin);
+                assert_eq!((w.pos, w.dir, w.destroyed), (w2.pos, w2.dir, w2.destroyed), "{name}");
+            }
+        }
+    }
+
     #[test]
     fn zigzag2_stops_at_bottom_left_like_reference() {
         let (w, t) = run_example("zigzag2", 16, 20);

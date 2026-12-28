@@ -531,6 +531,68 @@ fn proc_key(name: &str) -> String {
     normalize(name).split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// Programul cu aceleași comenzi, scrise cu cuvintele-cheie `kw`.
+///
+/// Se schimbă doar comenzile recunoscute; indentarea, comentariile, numele
+/// procedurilor și rândurile greșite rămân cum sunt.
+pub fn translate(src: &str, kw: &Keywords) -> String {
+    let cond = |c: &Cond| match (c.kind, c.negated) {
+        (CondKind::Border, false) => kw.border,
+        (CondKind::Border, true) => kw.not_border,
+        (CondKind::Line, false) => kw.line,
+        (CondKind::Line, true) => kw.not_line,
+    };
+    let command = |line: &str| -> Option<String> {
+        Some(match parse_line(line) {
+            Kind::Blank | Kind::Comment | Kind::Bad(..) => return None,
+            Kind::Begin => kw.begin.into(),
+            Kind::End => kw.end.into(),
+            Kind::Act(a) => match a {
+                Action::Step => kw.step.into(),
+                Action::Jump => kw.jump.into(),
+                Action::Rotate45 => kw.rotate45.into(),
+                Action::Rotate90 => kw.rotate90.into(),
+                Action::Destroy => kw.destroy.into(),
+                Action::Rebuild => kw.rebuild.into(),
+                Action::ColorUp => format!("{}+", kw.color),
+                Action::ColorDown => format!("{}-", kw.color),
+                Action::SetColor(c) => {
+                    let i = Color::ALL.iter().position(|x| *x == c)?;
+                    format!("{}={}", kw.color, kw.colors[i])
+                }
+            },
+            Kind::Proc(name, _) => format!("{} {name}", kw.procedure),
+            Kind::EndProc => kw.end_procedure.into(),
+            Kind::Call(name, _) => format!("{} {name}", kw.execute),
+            Kind::Repeat(n) => format!("{} {n} {}", kw.repeat, kw.times),
+            Kind::While(c) => format!("{} {}", kw.while_, cond(&c)),
+            Kind::EndCycle => kw.end_cycle.into(),
+            // ATUNCI de pe același rând rămâne pe același rând.
+            Kind::If(c) => {
+                let then = canonical(line)
+                    .split(' ')
+                    .next_back()
+                    .is_some_and(|w| THEN.contains(&w));
+                let tail = if then { format!(" {}", kw.then) } else { String::new() };
+                format!("{} {}{tail}", kw.if_, cond(&c))
+            }
+            Kind::Then => kw.then.into(),
+            Kind::Else => kw.else_.into(),
+            Kind::EndIf => kw.end_if.into(),
+        })
+    };
+    src.split('\n')
+        .map(|line| match command(line) {
+            Some(c) => {
+                let indent = &line[..line.len() - line.trim_start().len()];
+                format!("{indent}{c}")
+            }
+            None => line.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// Categoria unui rând (culoarea lui în editor și în fișierul `.rbc`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LineClass {
@@ -1368,6 +1430,16 @@ mod tests {
             assert!(a.errors.is_empty(), "{n}: {:?}", a.errors);
             assert!(a.program.is_some(), "{n}");
         }
+    }
+
+    #[test]
+    fn translate_changes_only_commands() {
+        let src = "* Notă\nПРОЦЕДУРА Pas\n    шаг\n  ЕСЛИ НЕ КРАЙ ТОГДА\nЦВЕТ=темно-зеленый\nЦВЕТ+\nШГ\n\nВЫПОЛНИТЬ Pas";
+        assert_eq!(
+            translate(src, &RO),
+            "* Notă\nPROCEDURA Pas\n    PAS\n  CONDITIA. DACA NU E MARGINE ATUNCI\nCULOARE=VERDE INTUNECAT\nCULOARE+\nШГ\n\nEXECUTA Pas"
+        );
+        assert_eq!(translate(&translate(src, &EN), &RO), translate(src, &RO));
     }
 
     #[test]

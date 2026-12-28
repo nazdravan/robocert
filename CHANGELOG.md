@@ -5,7 +5,7 @@
 Modificările importante din fiecare versiune. Numerotarea urmează
 [Semantic Versioning](https://semver.org/lang/ro/).
 
-## [Nepublicat]
+## [2.1.0] — 2026-12-28
 
 ### Schimbat
 
@@ -16,6 +16,8 @@ Modificările importante din fiecare versiune. Numerotarea urmează
 - Pe tema întunecată, robotul are un contur deschis și se vede mai bine.
 - Iconița aplicației e nouă: fața robotului pe fundal albastru. Se recunoaște și
   la mărimi mici.
+- Exemplele din meniu se deschid în limba interfeței: comenzile, titlul și
+  numele din meniu. În rusă rămân exact cele originale.
 
 ## [2.0.0] — 2026-11-17
 
@@ -40,4 +42,5 @@ programele salvate se deschid și în Robocert 1.10.
 - Butonul **Caută actualizări** din Setări.
 - Pachete pentru Windows (inclusiv Windows 7), Linux și macOS.
 
+[2.1.0]: https://github.com/nazdravan/robocert/releases/tag/v2.1.0
 [2.0.0]: https://github.com/nazdravan/robocert/releases/tag/v2.0.0
