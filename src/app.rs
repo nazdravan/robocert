@@ -3085,10 +3085,52 @@ mod tests {
             ),
         ];
 
+        /// „Floare” (scris în rusă în original) cu cuvintele-cheie ale limbii date,
+        /// ca fiecare limbă a paginii web să arate cod în limba ei.
+        fn flower_in(lang: Lang) -> String {
+            let ru = &lang::RU;
+            let (kw, title, name) = match lang {
+                Lang::Ru => return example("Floare"),
+                Lang::Ro => (&lang::RO, "Programul „FLOARE”", "p9994"),
+                Lang::En => (&lang::EN, "The \"FLOWER\" program", "p9994"),
+            };
+            let mut words = vec![
+                ("Программа \"ЦВЕТОК\"", title),
+                ("п9994", name),
+                ("П9994", name),
+                (ru.begin, kw.begin),
+                (ru.end, kw.end),
+                (ru.step, kw.step),
+                (ru.jump, kw.jump),
+                (ru.rotate45, kw.rotate45),
+                (ru.rotate90, kw.rotate90),
+                (ru.color, kw.color),
+                (ru.destroy, kw.destroy),
+                (ru.procedure, kw.procedure),
+                (ru.end_procedure, kw.end_procedure),
+                (ru.execute, kw.execute),
+                (ru.repeat, kw.repeat),
+                (ru.times, kw.times),
+                (ru.end_cycle, kw.end_cycle),
+            ];
+            words.extend(ru.colors.into_iter().zip(kw.colors));
+            // Întâi expresiile lungi: „ЦИКЛ. ВЫПОЛНИТЬ” înaintea lui „ВЫПОЛНИТЬ”.
+            words.sort_by_key(|(from, _)| std::cmp::Reverse(from.len()));
+            let code = words
+                .iter()
+                .fold(example("Floare"), |code, (from, to)| code.replace(from, to));
+            assert!(
+                !code.chars().any(|c| ('А'..='я').contains(&c)),
+                "au rămas cuvinte netraduse:\n{code}"
+            );
+            code
+        }
+
         /// Capturile pentru pagina web, în fiecare limbă:
         /// `ROBOCERT_SHOTS=docs/assets cargo test --release site_screenshots`.
         #[test]
         fn site_screenshots() {
+            let mut drawings = Vec::new();
             for (lang, bad) in BAD {
                 let suffix = match lang {
                     Lang::Ro => "",
@@ -3098,12 +3140,13 @@ mod tests {
                 let mut h = harness();
                 h.ctx.set_theme(ThemePreference::Light);
                 h.state_mut().s.lang = lang;
-                h.state_mut().s.code = example("Floare");
+                h.state_mut().s.code = flower_in(lang);
                 h.state_mut().s.instant = true;
                 h.run_steps(3);
                 h.state_mut().start(Mode::Running);
                 run_until_idle(&mut h);
                 assert!(matches!(h.state().status, Status::Finished), "{lang:?}");
+                drawings.push(format!("{:?}", h.state().world.segments));
                 shot(&mut h, &format!("screenshot{suffix}"));
 
                 let mut h = harness();
@@ -3116,6 +3159,7 @@ mod tests {
                 assert_eq!(h.state().analysis.warnings.len(), 2, "{lang:?}");
                 shot(&mut h, &format!("analizor{suffix}"));
             }
+            assert!(drawings.windows(2).all(|d| d[0] == d[1]), "traducerea a schimbat desenul");
         }
 
         #[test]
