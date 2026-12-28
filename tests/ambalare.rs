@@ -40,3 +40,73 @@ fn rbc_association_is_rtf_and_robocert() {
         }
     }
 }
+
+/// Release-ul se publică doar dacă toate joburile de care depinde au reușit.
+#[test]
+fn release_requires_every_job_to_succeed() {
+    let yml = read(".github/workflows/release.yml");
+    let job = yml.split("\n  release:\n").nth(1).expect("jobul release");
+    let needs = job
+        .split("needs: [")
+        .nth(1)
+        .and_then(|s| s.split(']').next())
+        .expect("needs");
+    for name in needs.split(',').map(str::trim) {
+        assert!(
+            job.contains(&format!("needs.{name}.result == 'success'")),
+            "release nu cere reușita jobului {name}"
+        );
+    }
+    let check = job.find("packaging/release-complet.sh").expect("verificarea pachetelor");
+    assert!(check < job.find("gh release create").unwrap());
+}
+
+/// Fără un pachet (la 2.1.0 a lipsit cel de macOS), verificarea oprește publicarea.
+/// Lista e aceeași cu cea a paginii de prezentare.
+#[cfg(unix)]
+#[test]
+fn incomplete_release_is_rejected() {
+    let build = read("site/build.py");
+    let kinds = build
+        .split("ASSET_KINDS = {")
+        .nth(1)
+        .and_then(|s| s.split('}').next())
+        .unwrap();
+    let names: Vec<String> = kinds
+        .lines()
+        .filter_map(|l| l.split('"').nth(3))
+        .filter(|s| *s != "SHA256SUMS.txt")
+        .map(|s| format!("robocert-9.8.7-{s}"))
+        .collect();
+    assert_eq!(names.len(), 9);
+
+    let dir = std::env::temp_dir().join(format!("robocert-release-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let check = || {
+        std::process::Command::new("bash")
+            .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/packaging/release-complet.sh"))
+            .args([dir.to_str().unwrap(), "9.8.7"])
+            .output()
+            .unwrap()
+    };
+    for n in &names {
+        std::fs::write(dir.join(n), "x").unwrap();
+    }
+    let all = check();
+    let without: Vec<_> = names
+        .iter()
+        .map(|n| {
+            std::fs::remove_file(dir.join(n)).unwrap();
+            let out = check();
+            std::fs::write(dir.join(n), "x").unwrap();
+            (n, out)
+        })
+        .collect();
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    assert!(all.status.success(), "{}", String::from_utf8_lossy(&all.stderr));
+    for (n, out) in without {
+        assert!(!out.status.success(), "a trecut fără {n}");
+        assert!(String::from_utf8_lossy(&out.stderr).contains(n.as_str()), "{n}");
+    }
+}
