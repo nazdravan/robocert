@@ -231,10 +231,15 @@ struct Pal {
     comment: Color32,
     text: Color32,
     robot_body: Color32,
-    robot_track: Color32,
+    robot_arm: Color32,
+    robot_motor: Color32,
+    robot_hand: Color32,
     robot_face: Color32,
     robot_eye: Color32,
     robot_line: Color32,
+    robot_halo: Color32,
+    robot_crashed_body: Color32,
+    robot_crashed_motor: Color32,
 }
 
 impl Pal {
@@ -259,11 +264,16 @@ impl Pal {
                 bracket: Color32::from_rgb(0xE8, 0xC5, 0x4A),
                 comment: Color32::from_rgb(0x74, 0x7C, 0x8A),
                 text: Color32::from_rgb(0xDD, 0xE1, 0xE8),
-                robot_body: Color32::from_rgb(0xC9, 0xD2, 0xDE),
-                robot_track: Color32::from_rgb(0x3A, 0x40, 0x4C),
-                robot_face: Color32::from_rgb(0x24, 0x2A, 0x36),
-                robot_eye: Color32::from_rgb(0xF0, 0x8A, 0x3C),
-                robot_line: Color32::from_rgb(0x12, 0x15, 0x1B),
+                robot_body: Color32::from_rgb(0xDF, 0xE6, 0xF0),
+                robot_arm: Color32::from_rgb(0x2F, 0x7D, 0xF6),
+                robot_motor: Color32::from_rgb(0x39, 0x43, 0x5A),
+                robot_hand: Color32::from_rgb(0xFF, 0xC2, 0x3D),
+                robot_face: Color32::from_rgb(0x14, 0x20, 0x3A),
+                robot_eye: Color32::from_rgb(0x7F, 0xE9, 0xFF),
+                robot_line: Color32::from_rgb(0x0F, 0x13, 0x1A),
+                robot_halo: Color32::from_rgb(0x8B, 0x97, 0xAB),
+                robot_crashed_body: Color32::from_rgb(0xE9, 0xA3, 0xA3),
+                robot_crashed_motor: Color32::from_rgb(0x5A, 0x20, 0x20),
             }
         } else {
             Pal {
@@ -285,11 +295,16 @@ impl Pal {
                 bracket: Color32::from_rgb(0xA1, 0x62, 0x07),
                 comment: Color32::from_rgb(0x8C, 0x88, 0x80),
                 text: Color32::from_rgb(0x22, 0x24, 0x28),
-                robot_body: Color32::from_rgb(0xB8, 0xC4, 0xD2),
-                robot_track: Color32::from_rgb(0x3A, 0x40, 0x4C),
-                robot_face: Color32::from_rgb(0x24, 0x2A, 0x36),
-                robot_eye: Color32::from_rgb(0xE0, 0x6C, 0x1E),
-                robot_line: Color32::from_rgb(0x2A, 0x30, 0x3A),
+                robot_body: Color32::from_rgb(0xDF, 0xE6, 0xF0),
+                robot_arm: Color32::from_rgb(0x2F, 0x7D, 0xF6),
+                robot_motor: Color32::from_rgb(0x39, 0x43, 0x5A),
+                robot_hand: Color32::from_rgb(0xFF, 0xC2, 0x3D),
+                robot_face: Color32::from_rgb(0x14, 0x20, 0x3A),
+                robot_eye: Color32::from_rgb(0x7F, 0xE9, 0xFF),
+                robot_line: Color32::from_rgb(0x1D, 0x24, 0x33),
+                robot_halo: Color32::TRANSPARENT,
+                robot_crashed_body: Color32::from_rgb(0xE9, 0xA3, 0xA3),
+                robot_crashed_motor: Color32::from_rgb(0x5A, 0x20, 0x20),
             }
         }
     }

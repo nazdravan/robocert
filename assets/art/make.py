@@ -7,8 +7,8 @@ Scrie assets/logo.png, assets/robocert.ico, assets/robocert.icns (macOS) și,
 pentru pagina de prezentare, assets/art/robot.png și assets/art/robot-off.png
 (robotul „distrus”, estompat).
 Robotul are aceleași forme ca în program (`src/app/field.rs`, `paint_robot`):
-privit de sus, cu două șenile, fața spre direcția de mers și becul în
-culoarea creionului. Se desenează de 4 ori mai mare și se micșorează, pentru
+un robot zburător privit de sus, cu ochii și brațele spre direcția de mers,
+flăcări în spate și becul în culoarea creionului. Se desenează de 4 ori mai mare și se micșorează, pentru
 margini netede.
 """
 import math
@@ -23,38 +23,91 @@ SS = 4  # supraeșantionare
 BG_TOP = (59, 130, 246)
 BG_BOTTOM = (30, 58, 138)
 GRID = (255, 255, 255, 40)
-BODY = (201, 210, 222)
-TRACK = (58, 64, 76)
-FACE = (36, 42, 54)
-EYE = (240, 138, 60)
-LINE = (18, 21, 27)
+BODY = (223, 230, 240)
+ARM = (47, 125, 246)
+MOTOR = (57, 67, 90)
+HAND = (255, 194, 61)
+FACE = (20, 32, 58)
+EYE = (127, 233, 255)
+LINE = (29, 36, 51)
+FLAMES = [((242, 85, 29), 1.0), ((255, 165, 31), 0.72), ((255, 240, 160), 0.42)]
 TRAIL = [(255, 214, 10), (34, 197, 94), (239, 68, 68)]
 
 
-def robot(draw: ImageDraw.ImageDraw, cx: float, cy: float, size: float, angle: float, pen) -> None:
-    """Robotul cu centrul în (cx, cy), latura `size`, întors cu `angle` grade (0 = spre dreapta)."""
+def rounded(cx: float, cy: float, w: float, h: float, r: float, steps: int = 12):
+    """Un dreptunghi rotunjit cu centrul în (cx, cy), ca listă de puncte."""
+    dx, dy = w / 2 - r, h / 2 - r
+    points = []
+    for q, (sx, sy) in enumerate([(1, 1), (-1, 1), (-1, -1), (1, -1)]):
+        for i in range(steps + 1):
+            a = (q + i / steps) * math.pi / 2
+            points.append((cx + sx * dx + r * math.cos(a), cy + sy * dy + r * math.sin(a)))
+    return points
+
+
+def flame(x: float, y: float, length: float, w: float, steps: int = 16):
+    """O flacără: baza de lățime 2*w în (x, y), vârful cu `length` mai în spate."""
+    def side(t: float, sy: int):
+        b = 2 * t * (1 - t)
+        return x - length * (0.55 * b + t * t), y + sy * w * ((1 - t) ** 2 + 1.25 * b)
+
+    up = [side(i / steps, -1) for i in range(steps + 1)]
+    return up + [side(i / steps, 1) for i in range(steps - 1, -1, -1)]
+
+
+def robot(draw: ImageDraw.ImageDraw, cx: float, cy: float, size: float, angle: float, pen, halo=None) -> None:
+    """Robotul cu centrul în (cx, cy), latura `size`, întors cu `angle` grade (0 = spre dreapta).
+
+    `halo` = culoarea unui contur exterior, pentru fundaluri pe care marginile s-ar pierde.
+    """
     a = math.radians(angle)
     ca, sa = math.cos(a), math.sin(a)
+    width = max(1, int(size * 0.04))
 
     def pt(x: float, y: float):
         return (cx + (x * ca - y * sa) * size, cy + (x * sa + y * ca) * size)
 
-    def poly(points, fill):
-        draw.polygon([pt(x, y) for x, y in points], fill=fill, outline=LINE, width=max(1, int(size * 0.04)))
+    def poly(points, fill, line=LINE, w=width):
+        points = [pt(x, y) for x, y in points]
+        draw.polygon(points, fill=fill)
+        if line:
+            draw.line(points + points[:2], fill=line, width=w, joint="curve")
 
-    draw.ellipse([cx - size * 0.42 + size * 0.03, cy - size * 0.42 + size * 0.05,
-                  cx + size * 0.42 + size * 0.03, cy + size * 0.42 + size * 0.05], fill=(0, 0, 0, 70))
-    for side in (-1, 1):
-        poly([(-0.38, side * 0.30), (0.38, side * 0.30), (0.38, side * 0.46), (-0.38, side * 0.46)], TRACK)
-    poly([(-0.30, -0.34), (0.22, -0.34), (0.36, -0.20), (0.36, 0.20), (0.22, 0.34), (-0.30, 0.34),
-          (-0.36, 0.28), (-0.36, -0.28)], BODY)
-    draw.polygon([pt(x, y) for x, y in [(0.16, -0.24), (0.30, -0.16), (0.30, 0.16), (0.16, 0.24)]], fill=FACE)
-    ex, ey = pt(0.24, 0.0)
-    r = size * 0.07
-    draw.ellipse([ex - r, ey - r, ex + r, ey + r], fill=EYE)
-    bx, by = pt(-0.10, 0.0)
-    r = size * 0.12
-    draw.ellipse([bx - r, by - r, bx + r, by + r], fill=pen, outline=LINE, width=max(1, int(size * 0.04)))
+    def circle(x: float, y: float, r: float, fill, line=None, w=width):
+        px, py = pt(x, y)
+        r *= size
+        if line:
+            o = r + w / 2
+            draw.ellipse([px - o, py - o, px + o, py + o], fill=line)
+            r -= w / 2
+        draw.ellipse([px - r, py - r, px + r, py + r], fill=fill)
+
+    motors = [rounded(-0.27, s * 0.13, 0.14, 0.18, 0.05) for s in (-1, 1)]
+    arms = [rounded(0.09, s * 0.38, 0.46, 0.18, 0.09) for s in (-1, 1)]
+    torso = rounded(0.03, 0, 0.62, 0.62, 0.25)
+
+    sx, sy, sr = cx + size * 0.07, cy + size * 0.12, size * 0.40
+    draw.ellipse([sx - sr, sy - sr, sx + sr, sy + sr], fill=(0, 0, 0, 60))
+    if halo:
+        for part in [*motors, *arms, torso]:
+            poly(part, halo, halo, width * 3)
+        for s in (-1, 1):
+            circle(0.33, s * 0.38, 0.08, halo, halo, width * 3)
+    for s in (-1, 1):
+        for color, k in FLAMES:
+            poly(flame(-0.30, s * 0.13, 0.20 * k, 0.09 * k), color, None)
+    for part in motors:
+        poly(part, MOTOR)
+    for part in arms:
+        poly(part, ARM)
+    for s in (-1, 1):
+        circle(0.33, s * 0.38, 0.08, HAND, LINE)
+    poly(torso, BODY)
+    poly(rounded(0.19, 0, 0.24, 0.48, 0.11), FACE, None)
+    for s in (-1, 1):
+        circle(0.19, s * 0.11, 0.075, EYE)
+        circle(0.215, s * 0.11, 0.032, FACE)
+    circle(-0.11, 0, 0.11, pen, LINE)
 
 
 def logo(px: int) -> Image.Image:
@@ -85,7 +138,7 @@ def logo(px: int) -> Image.Image:
         d.line([(x0 * n, y0 * n), (x1 * n, y1 * n)], fill=c, width=w)
         for x, y in ((x0, y0), (x1, y1)):
             d.ellipse([x * n - w / 2, y * n - w / 2, x * n + w / 2, y * n + w / 2], fill=c)
-    robot(d, n * 0.66, n * 0.60, n * 0.33, 45, TRAIL[-1])
+    robot(d, n * 0.66, n * 0.60, n * 0.40, 45, TRAIL[-1], halo=(255, 255, 255))
     img.alpha_composite(layer)
     img.putalpha(Image.composite(img.getchannel("A"), Image.new("L", (n, n), 0), mask))
     return img.resize((px, px), Image.LANCZOS)
