@@ -11,7 +11,8 @@ la fiecare push pe `main`:
   fișierele și abia apoi devine public;
 - dacă versiunea e deja publicată, nu se construiește nimic în plus: un push
   obișnuit nu face release. Un release publicat nu e niciodată suprascris;
-- dacă un build sau testele eșuează, nu se publică nimic;
+- dacă un build sau testele nu reușesc (eșuate, anulate sau fără runner liber),
+  ori dacă lipsește un pachet (`packaging/release-complet.sh`), nu se publică nimic;
 - o versiune cu sufix (`3.1.0-rc.1`) este publicată ca *pre-release*.
 
 ## Versiunea
@@ -56,6 +57,10 @@ packaging/changelog.sh 3.1.0      # notele altei versiuni
 2. În tab-ul *Actions* urmărește workflow-ul **Release** (cel mai lung e
    build-ul pentru Windows 7, ~20–30 de minute). La final release-ul apare
    publicat în *Releases*.
+
+Dacă un build a fost anulat fiindcă GitHub n-a avut un runner liber, repornește
+joburile din rularea aceea (*Re-run failed jobs*): release-ul se publică la
+sfârșit, cu toate pachetele.
 
 Dacă un build a eșuat, corectează și fă din nou push pe `main`, cu aceeași
 versiune: cât timp versiunea nu e publicată, fiecare push reîncearcă release-ul.
