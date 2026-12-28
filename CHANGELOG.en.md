@@ -5,7 +5,7 @@
 Notable changes in each version. Versions follow
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [2.1.0] — 2026-12-28
 
 ### Changed
 
@@ -41,4 +41,5 @@ open in Robocert 1.10 too.
 - The **Check for updates** button in Settings.
 - Packages for Windows (including Windows 7), Linux and macOS.
 
+[2.1.0]: https://github.com/nazdravan/robocert/releases/tag/v2.1.0
 [2.0.0]: https://github.com/nazdravan/robocert/releases/tag/v2.0.0

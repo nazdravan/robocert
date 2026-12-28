@@ -5,7 +5,7 @@
 Важные изменения в каждой версии. Нумерация следует
 [Semantic Versioning](https://semver.org/lang/ru/).
 
-## [Не опубликовано]
+## [2.1.0] — 2026-12-28
 
 ### Изменено
 
@@ -39,4 +39,5 @@
 - Кнопка **Проверить обновления** в настройках.
 - Пакеты для Windows (включая Windows 7), Linux и macOS.
 
+[2.1.0]: https://github.com/nazdravan/robocert/releases/tag/v2.1.0
 [2.0.0]: https://github.com/nazdravan/robocert/releases/tag/v2.0.0
