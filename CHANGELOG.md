@@ -12,6 +12,11 @@ Modificările importante din fiecare versiune. Numerotarea urmează
 - Exemplele din meniu și din pachete sunt formatate: ciclurile, condițiile și
   procedurile sunt indentate. Desenează la fel ca înainte.
 
+### Reparat
+
+- Exemplul „Zigzag 2” se termină normal pe câmpul 16 × 20. Până acum, după ce
+  termina desenul, robotul încerca să iasă din câmp și apărea o eroare.
+
 ## [2.1.0] — 2026-12-28
 
 ### Schimbat

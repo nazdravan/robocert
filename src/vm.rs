@@ -188,6 +188,8 @@ mod tests {
             ("spiral2", 59),
             ("tsvetok", 41),
             ("zigzag", 196),
+            // Corectat (tests/exemple.rs): aceleași linii ca originalul, dar fără eroare.
+            ("zigzag2", 191),
         ] {
             let (w, t) = run_example(name, 16, 20);
             assert_eq!(t, Tick::Finished, "{name}");
@@ -210,12 +212,18 @@ mod tests {
         }
     }
 
+    /// Originalul iese din câmp la sfârșit; exemplul corectat desenează exact
+    /// aceleași linii și se termină în același colț.
     #[test]
-    fn zigzag2_stops_at_bottom_left_like_reference() {
-        let (w, t) = run_example("zigzag2", 16, 20);
+    fn zigzag2_fix_keeps_the_original_drawing() {
+        let original = crate::rbc::read(include_bytes!("../tests/originale/zigzag2.rbc"));
+        let (old, t) = run(&original, 16, 20);
         assert!(matches!(t, Tick::Failed(RuntimeError::OutOfField, _)), "{t:?}");
-        assert_eq!(w.segments.len(), 191);
-        assert_eq!(w.pos, (0, 20));
+        assert_eq!((old.segments.len(), old.pos), (191, (0, 20)));
+        let (new, t) = run_example("zigzag2", 16, 20);
+        assert_eq!(t, Tick::Finished);
+        assert_eq!(new.segments, old.segments);
+        assert_eq!(new.pos, old.pos);
     }
 
     #[test]

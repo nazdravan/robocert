@@ -24,7 +24,8 @@ python3 tools/ref-sim.py                     # simularea de referință a exempl
   fixează numărul de linii desenate de fiecare exemplu din `examples/`, după
   simularea independentă `tools/ref-sim.py`.
   Nu schimba numerele ca să treacă un test.
-- `examples/` = originalele din `tests/originale/`, formatate. Originalele nu se modifică; după o schimbare
+- `examples/` = originalele din `tests/originale/`, formatate; „Zigzag 2” are și finalul corectat
+  (`fix_zigzag2` din `tests/exemple.rs`). Originalele nu se modifică; după o schimbare
   a formatării: `ROBOCERT_FORMAT_EXAMPLES=1 cargo test --test exemple`.
 - Ciclurile și condițiile se potrivesc prin text, nu ca blocuri (vezi `examples/zigzag2.rbc`);
   la execuție, `SFIRSIT CICLU` închide ciclul deschis cel mai recent.

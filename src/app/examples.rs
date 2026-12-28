@@ -1,7 +1,7 @@
 //! Exemplele din meniu, în limba interfeței.
 //!
-//! Fișierele din `examples/` sunt cele originale, în rusă, doar formatate
-//! (vezi `tests/exemple.rs`): în rusă se deschid așa cum sunt, iar pentru română
+//! Fișierele din `examples/` sunt cele originale, în rusă, formatate
+//! (iar „Zigzag 2”, corectat; vezi `tests/exemple.rs`): în rusă se deschid așa cum sunt, iar pentru română
 //! și engleză se traduc la deschidere cuvintele-cheie, titlul din comentariu și
 //! numele procedurii.
 
