@@ -202,7 +202,7 @@ impl RobocertApp {
             (Some(p), _) => p
                 .file_name()
                 .map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
-            (None, Some(e)) => super::EXAMPLES[*e].0.to_string(),
+            (None, Some(e)) => super::examples::name(*e, self.s.lang).to_string(),
             (None, None) => self.t().untitled.to_string(),
         }
     }

@@ -860,11 +860,20 @@ impl RobocertApp {
             Pending::CloseTab(i) => self.close_tab(i),
             Pending::Example(i) => {
                 self.tab_for(None, Some(i));
-                if self.example == Some(i) && self.s.path.is_none() && !self.s.code.is_empty() {
+                let code = examples::code(i, self.s.lang);
+                // Exemplul deja deschis rămâne cum e, cu modificările lui; doar
+                // cel neatins se redeschide dacă s-a schimbat limba interfeței.
+                let other_lang = self.s.code != code
+                    && Lang::ALL.iter().any(|l| self.s.code == examples::code(i, *l));
+                if self.example == Some(i)
+                    && self.s.path.is_none()
+                    && !self.s.code.is_empty()
+                    && !other_lang
+                {
                     return;
                 }
                 self.example = Some(i);
-                self.s.code = rbc::read(EXAMPLES[i].1);
+                self.s.code = code;
                 self.saved = false;
                 self.scroll_top = true;
                 self.cursor = None;
@@ -1304,8 +1313,8 @@ impl RobocertApp {
                         self.save_picture();
                     }
                     ui.menu_button(format!("📚  {}", t.examples), |ui| {
-                        for (i, (name, _)) in EXAMPLES.iter().enumerate() {
-                            if ui.button(*name).clicked() {
+                        for i in 0..EXAMPLES.len() {
+                            if ui.button(examples::name(i, self.s.lang)).clicked() {
                                 self.request(Pending::Example(i), &ctx);
                             }
                         }
@@ -2456,6 +2465,7 @@ fn setup_style(ctx: &egui::Context) {
 }
 
 mod doc;
+mod examples;
 mod field;
 mod manual;
 mod status;
@@ -2696,7 +2706,7 @@ mod tests {
             open_example(&mut h, 1);
             assert_eq!(h.state().tab_count(), 2);
             assert_eq!(h.state().active, 1);
-            assert_eq!(h.state().s.code, rbc::read(EXAMPLES[1].1));
+            assert_eq!(h.state().s.code, examples::code(1, Lang::Ro));
             assert_eq!(h.state().file_name(), EXAMPLES[1].0);
             // Tab-urile se văd sub editor, cu numele exemplelor.
             assert_eq!(h.query_all_by_label(EXAMPLES[0].0).count(), 1);
@@ -2706,6 +2716,24 @@ mod tests {
             open_example(&mut h, 0);
             assert_eq!(h.state().tab_count(), 2);
             assert_eq!(h.state().active, 0);
+        }
+
+        #[test]
+        fn examples_follow_interface_language() {
+            let mut h = harness();
+            open_example(&mut h, 5);
+            assert!(h.state().s.code.contains("INCEPUT DE ALGORITM"));
+            // Neatins, se redeschide în limba nouă, în același tab.
+            h.state_mut().s.lang = Lang::En;
+            open_example(&mut h, 5);
+            assert_eq!(h.state().tab_count(), 1);
+            assert_eq!(h.state().file_name(), "Flower");
+            assert_eq!(h.state().s.code, examples::code(5, Lang::En));
+            // Modificat de elev, nu se pierde.
+            h.state_mut().s.code.push_str("* al meu\n");
+            h.state_mut().s.lang = Lang::Ro;
+            open_example(&mut h, 5);
+            assert!(h.state().s.code.ends_with("* al meu\n"));
         }
 
         #[test]
@@ -2722,7 +2750,7 @@ mod tests {
             h.run_steps(2);
             assert_eq!(h.state().active, 0);
             assert_eq!(h.state().world.segments.len(), 196);
-            assert_eq!(h.state().s.code, rbc::read(EXAMPLES[0].1));
+            assert_eq!(h.state().s.code, examples::code(0, Lang::Ro));
             shot(&mut h, "11-tabs");
         }
 
@@ -3085,47 +3113,6 @@ mod tests {
             ),
         ];
 
-        /// „Floare” (scris în rusă în original) cu cuvintele-cheie ale limbii date,
-        /// ca fiecare limbă a paginii web să arate cod în limba ei.
-        fn flower_in(lang: Lang) -> String {
-            let ru = &lang::RU;
-            let (kw, title, name) = match lang {
-                Lang::Ru => return example("Floare"),
-                Lang::Ro => (&lang::RO, "Programul „FLOARE”", "p9994"),
-                Lang::En => (&lang::EN, "The \"FLOWER\" program", "p9994"),
-            };
-            let mut words = vec![
-                ("Программа \"ЦВЕТОК\"", title),
-                ("п9994", name),
-                ("П9994", name),
-                (ru.begin, kw.begin),
-                (ru.end, kw.end),
-                (ru.step, kw.step),
-                (ru.jump, kw.jump),
-                (ru.rotate45, kw.rotate45),
-                (ru.rotate90, kw.rotate90),
-                (ru.color, kw.color),
-                (ru.destroy, kw.destroy),
-                (ru.procedure, kw.procedure),
-                (ru.end_procedure, kw.end_procedure),
-                (ru.execute, kw.execute),
-                (ru.repeat, kw.repeat),
-                (ru.times, kw.times),
-                (ru.end_cycle, kw.end_cycle),
-            ];
-            words.extend(ru.colors.into_iter().zip(kw.colors));
-            // Întâi expresiile lungi: „ЦИКЛ. ВЫПОЛНИТЬ” înaintea lui „ВЫПОЛНИТЬ”.
-            words.sort_by_key(|(from, _)| std::cmp::Reverse(from.len()));
-            let code = words
-                .iter()
-                .fold(example("Floare"), |code, (from, to)| code.replace(from, to));
-            assert!(
-                !code.chars().any(|c| ('А'..='я').contains(&c)),
-                "au rămas cuvinte netraduse:\n{code}"
-            );
-            code
-        }
-
         /// Capturile pentru pagina web, în fiecare limbă:
         /// `ROBOCERT_SHOTS=docs/assets cargo test --release site_screenshots`.
         #[test]
@@ -3140,7 +3127,7 @@ mod tests {
                 let mut h = harness();
                 h.ctx.set_theme(ThemePreference::Light);
                 h.state_mut().s.lang = lang;
-                h.state_mut().s.code = flower_in(lang);
+                h.state_mut().s.code = examples::code(5, lang); // „Floare”
                 h.state_mut().s.instant = true;
                 h.run_steps(3);
                 h.state_mut().start(Mode::Running);

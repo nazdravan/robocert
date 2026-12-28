@@ -17,6 +17,8 @@ Notable changes in each version. Versions follow
 - In the dark theme the robot has a light outline and is easier to see.
 - A new application icon: the robot's face on a blue background. It stays
   recognizable at small sizes.
+- The examples in the menu open in the interface language: the commands, the
+  title and the name in the menu. In Russian they remain exactly the originals.
 
 ## [2.0.0] — 2026-11-17
 

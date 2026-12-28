@@ -16,6 +16,8 @@ Modificările importante din fiecare versiune. Numerotarea urmează
 - Pe tema întunecată, robotul are un contur deschis și se vede mai bine.
 - Iconița aplicației e nouă: fața robotului pe fundal albastru. Se recunoaște și
   la mărimi mici.
+- Exemplele din meniu se deschid în limba interfeței: comenzile, titlul și
+  numele din meniu. În rusă rămân exact cele originale.
 
 ## [2.0.0] — 2026-11-17
 
