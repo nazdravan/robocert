@@ -5,6 +5,13 @@
 Notable changes in each version. Versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- The examples in the menu and in the packages are formatted: cycles, conditions
+  and procedures are indented. They draw exactly as before.
+
 ## [2.1.0] — 2026-12-28
 
 ### Changed

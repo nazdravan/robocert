@@ -21,9 +21,11 @@ python3 tools/ref-sim.py                     # simularea de referință a exempl
 - Nucleul e bibliotecă (`src/lib.rs`: `world`, `lang`, `check`, `vm`, `rbc`, `picture`);
   interfața (`src/main.rs`, `src/app.rs`, `src/app/`) o folosește.
 - Compatibilitatea cu Robocert 1.10 e regula principală: testul `vm::tests::examples_match_reference`
-  fixează numărul de linii desenate de fiecare exemplu original din `examples/`, după
+  fixează numărul de linii desenate de fiecare exemplu din `examples/`, după
   simularea independentă `tools/ref-sim.py`.
   Nu schimba numerele ca să treacă un test.
+- `examples/` = originalele din `tests/originale/`, formatate. Originalele nu se modifică; după o schimbare
+  a formatării: `ROBOCERT_FORMAT_EXAMPLES=1 cargo test --test exemple`.
 - Ciclurile și condițiile se potrivesc prin text, nu ca blocuri (vezi `examples/zigzag2.rbc`);
   la execuție, `SFIRSIT CICLU` închide ciclul deschis cel mai recent.
 - Cuvintele-cheie scrise de butoane sunt exact cele din exe-ul vechi (fără diacritice, cu

@@ -8,7 +8,7 @@ pub mod lang;
 pub mod picture;
 pub mod vm;
 
-/// Exemplele originale din Robocert 1.10 (`.rbc`, RTF), în ordinea din meniu.
+/// Exemplele din Robocert 1.10 (`.rbc`, RTF), formatate, în ordinea din meniu.
 pub const EXAMPLES: &[(&str, &[u8])] = &[
     ("Zigzag", include_bytes!("../examples/zigzag.rbc")),
     ("Zigzag 2", include_bytes!("../examples/zigzag2.rbc")),

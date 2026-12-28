@@ -5,6 +5,13 @@
 Modificările importante din fiecare versiune. Numerotarea urmează
 [Semantic Versioning](https://semver.org/lang/ro/).
 
+## [Nepublicat]
+
+### Schimbat
+
+- Exemplele din meniu și din pachete sunt formatate: ciclurile, condițiile și
+  procedurile sunt indentate. Desenează la fel ca înainte.
+
 ## [2.1.0] — 2026-12-28
 
 ### Schimbat
