@@ -5,7 +5,7 @@
 Modificările importante din fiecare versiune. Numerotarea urmează
 [Semantic Versioning](https://semver.org/lang/ro/).
 
-## [Nepublicat]
+## [2.1.1] — 2026-12-28
 
 ### Schimbat
 
@@ -54,5 +54,6 @@ programele salvate se deschid și în Robocert 1.10.
 - Butonul **Caută actualizări** din Setări.
 - Pachete pentru Windows (inclusiv Windows 7), Linux și macOS.
 
+[2.1.1]: https://github.com/nazdravan/robocert/releases/tag/v2.1.1
 [2.1.0]: https://github.com/nazdravan/robocert/releases/tag/v2.1.0
 [2.0.0]: https://github.com/nazdravan/robocert/releases/tag/v2.0.0
