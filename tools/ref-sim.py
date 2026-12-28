@@ -101,7 +101,7 @@ def run(lines,W,H,pos,d,cw=True):
 
 def main() -> None:
     W, H = 16, 20
-    examples = pathlib.Path(__file__).resolve().parent.parent / "examples"
+    examples = pathlib.Path(__file__).resolve().parent.parent / "tests/originale"
     progs = {p.name: rtf(p) for p in sorted(examples.glob("*.rbc"))}
     if "--search" not in sys.argv[1:]:
         for name, lines in progs.items():

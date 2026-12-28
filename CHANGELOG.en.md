@@ -5,6 +5,19 @@
 Notable changes in each version. Versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- The examples in the menu and in the packages are formatted: cycles, conditions
+  and procedures are indented. They draw exactly as before.
+
+### Fixed
+
+- The "Zigzag 2" example now finishes normally on the 16 × 20 field. Until now,
+  after completing the drawing, the robot tried to leave the field and an error
+  appeared.
+
 ## [2.1.0] — 2026-12-28
 
 ### Changed

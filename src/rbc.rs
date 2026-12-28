@@ -235,13 +235,13 @@ mod tests {
     use super::*;
 
     const ALL_EXAMPLES: [&[u8]; 7] = [
-        include_bytes!("../examples/mnogougolnik.rbc"),
-        include_bytes!("../examples/pokanekrai1.rbc"),
-        include_bytes!("../examples/spiral.rbc"),
-        include_bytes!("../examples/spiral2.rbc"),
-        include_bytes!("../examples/tsvetok.rbc"),
-        include_bytes!("../examples/zigzag.rbc"),
-        include_bytes!("../examples/zigzag2.rbc"),
+        include_bytes!("../tests/originale/mnogougolnik.rbc"),
+        include_bytes!("../tests/originale/pokanekrai1.rbc"),
+        include_bytes!("../tests/originale/spiral.rbc"),
+        include_bytes!("../tests/originale/spiral2.rbc"),
+        include_bytes!("../tests/originale/tsvetok.rbc"),
+        include_bytes!("../tests/originale/zigzag.rbc"),
+        include_bytes!("../tests/originale/zigzag2.rbc"),
     ];
 
     fn nonempty(t: &str) -> Vec<&str> {
@@ -250,19 +250,19 @@ mod tests {
 
     #[test]
     fn reads_original_examples() {
-        let t = read(include_bytes!("../examples/spiral.rbc"));
+        let t = read(include_bytes!("../tests/originale/spiral.rbc"));
         let l = nonempty(&t);
         assert_eq!(l[0], "* Программа \"СПИРАЛЬ\"");
         assert_eq!(l[1], "НАЧАЛО АЛГОРИТМА");
         assert_eq!(l[2], "ЦИКЛ. ВЫПОЛНИТЬ 3 РАЗ");
         assert_eq!(*l.last().unwrap(), "КОНЕЦ АЛГОРИТМА");
-        let z = read(include_bytes!("../examples/zigzag.rbc"));
+        let z = read(include_bytes!("../tests/originale/zigzag.rbc"));
         assert_eq!(nonempty(&z)[0], "* Программа \"ЗИГЗАГ\" (поле 16х20)");
     }
 
     #[test]
     fn pard_is_not_a_paragraph() {
-        let t = read(include_bytes!("../examples/mnogougolnik.rbc"));
+        let t = read(include_bytes!("../tests/originale/mnogougolnik.rbc"));
         assert!(!t.contains("dЦИКЛ"), "{t}");
         assert!(t.lines().any(|l| l == "ЦИКЛ. ВЫПОЛНИТЬ 8 РАЗ"));
     }
