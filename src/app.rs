@@ -2471,6 +2471,9 @@ mod manual;
 mod status;
 
 #[cfg(test)]
+mod demo;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
